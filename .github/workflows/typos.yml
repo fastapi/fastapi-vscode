@@ -17,6 +17,6 @@ jobs:
       with:
         persist-credentials: false
     - name: Spell Check Repo
-      uses: crate-ci/typos@v1.51.1
+      uses: crate-ci/typos@v1.52.2
       with:
         config: ./typos.toml
