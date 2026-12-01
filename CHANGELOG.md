@@ -2,6 +2,10 @@
 
 ## Latest Changes
 
+### Internal
+
+* ⬆ Bump the bun-packages group with 7 updates. PR [#247](https://github.com/fastapi/fastapi-vscode/pull/247) by [@dependabot[bot]](https://github.com/apps/dependabot).
+
 ## 0.4.0 (2026-11-24)
 
 ### Internal
