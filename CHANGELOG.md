@@ -4,6 +4,7 @@
 
 ### Internal
 
+* ⬆ Bump the github-actions group with 2 updates. PR [#246](https://github.com/fastapi/fastapi-vscode/pull/246) by [@dependabot[bot]](https://github.com/apps/dependabot).
 * ⬆ Bump the bun-packages group with 7 updates. PR [#247](https://github.com/fastapi/fastapi-vscode/pull/247) by [@dependabot[bot]](https://github.com/apps/dependabot).
 
 ## 0.4.0 (2026-11-24)
