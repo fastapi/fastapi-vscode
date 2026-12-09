@@ -18,7 +18,7 @@ jobs:
         uses: actions/github-script@v9.0.0
         with:
           script: |
-            const botAllowlist = new Set(['dependabot[bot]']);
+            const botAllowlist = new Set(['dependabot[bot]', 'pr-submit[bot]']);
             const orgAuthorAssociations = new Set(['MEMBER', 'OWNER']);
             const dependencyFiles = new Set(['package.json', 'bun.lock']);
 
