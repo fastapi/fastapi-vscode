@@ -4,6 +4,7 @@
 
 ### Internal
 
+* 🔨 Get rid of `pull_request_target` trigger in GH workflows. PR [#248](https://github.com/fastapi/fastapi-vscode/pull/248) by [@YuriiMotov](https://github.com/YuriiMotov).
 * ⬆ Bump the github-actions group with 2 updates. PR [#246](https://github.com/fastapi/fastapi-vscode/pull/246) by [@dependabot[bot]](https://github.com/apps/dependabot).
 * ⬆ Bump the bun-packages group with 7 updates. PR [#247](https://github.com/fastapi/fastapi-vscode/pull/247) by [@dependabot[bot]](https://github.com/apps/dependabot).
 
