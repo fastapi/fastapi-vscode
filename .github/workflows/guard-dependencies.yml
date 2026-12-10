@@ -18,42 +18,9 @@ jobs:
         uses: actions/github-script@v9.0.0
         with:
           script: |
-            const { isDeepStrictEqual } = require('node:util');
             const botAllowlist = new Set(['dependabot[bot]', 'pr-submit[bot]']);
             const orgAuthorAssociations = new Set(['MEMBER', 'OWNER']);
-            const restrictedPackageFields = [
-              'dependencies',
-              'devDependencies',
-              'peerDependencies',
-              'optionalDependencies',
-              'overrides',
-              'resolutions',
-              'extensionDependencies',
-              'extensionPack',
-              'trustedDependencies',
-              'scripts',
-            ];
-
-            async function getPackageJsonContent(ref) {
-              const { data } = await github.rest.repos.getContent({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                path: 'package.json',
-                ref,
-              });
-              if (data.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string') {
-                throw new Error(`Cannot read package.json at ${ref} as a Base64-encoded file.`);
-              }
-              return Buffer.from(data.content, 'base64').toString('utf8');
-            }
-
-            function parsePackageJson(content) {
-              const packageJson = JSON.parse(content);
-              if (packageJson === null || typeof packageJson !== 'object' || Array.isArray(packageJson)) {
-                throw new Error('package.json must contain a JSON object.');
-              }
-              return packageJson;
-            }
+            const dependencyFiles = new Set(['package.json', 'bun.lock']);
 
             const pullRequests = await github.paginate(github.rest.pulls.list, {
               owner: context.repo.owner,
@@ -72,85 +39,38 @@ jobs:
                 (assoc != null && orgAuthorAssociations.has(assoc));
 
               if (allowed) {
-                console.log(`Author ${author} (author_association=${assoc}) is allowed to make dependency and script changes.`);
+                console.log(`Author ${author} (author_association=${assoc}) is allowed to make dependency changes.`);
                 continue;
               }
 
-              try {
-                const files = await github.paginate(github.rest.pulls.listFiles, {
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  pull_number: pr.number,
-                  per_page: 100,
-                });
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
 
-                let hasRestrictedChanges = files.some(file =>
-                  file.filename === 'bun.lock' || file.previous_filename === 'bun.lock'
-                );
-                const packageJsonChanges = files.filter(file =>
-                  file.filename === 'package.json' || file.previous_filename === 'package.json'
-                );
-                let invalidPackageJson = false;
-
-                if (!hasRestrictedChanges && packageJsonChanges.length > 0) {
-                  // Compare only changes introduced by the PR, excluding later changes on main.
-                  const { data: comparison } = await github.rest.repos.compareCommits({
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    base: pr.base.sha,
-                    head: pr.head.sha,
-                  });
-                  const baseHasPackageJson = packageJsonChanges.some(file =>
-                    file.status !== 'added' && file.status !== 'copied' &&
-                    (file.previous_filename ?? file.filename) === 'package.json'
-                  );
-                  const headHasPackageJson = packageJsonChanges.some(file =>
-                    file.filename === 'package.json' && file.status !== 'removed'
-                  );
-                  const [baseContent, headContent] = await Promise.all([
-                    baseHasPackageJson ? getPackageJsonContent(comparison.merge_base_commit.sha) : '{}',
-                    headHasPackageJson ? getPackageJsonContent(pr.head.sha) : '{}',
-                  ]);
-                  const basePackage = parsePackageJson(baseContent);
-                  let headPackage;
-                  try {
-                    headPackage = parsePackageJson(headContent);
-                  } catch {
-                    invalidPackageJson = true;
-                  }
-                  if (!invalidPackageJson) {
-                    hasRestrictedChanges = restrictedPackageFields.some(field =>
-                      !isDeepStrictEqual(basePackage[field] ?? {}, headPackage[field] ?? {})
-                    );
-                  }
-                }
-
-                if (!hasRestrictedChanges && !invalidPackageJson) {
-                  continue;
-                }
-
-                const body = invalidPackageJson
-                  ? 'This PR contains an invalid `package.json`. The file must contain a valid JSON object.\n\nClosing this PR automatically.'
-                  : `This PR changes dependency settings or scripts in \`package.json\`, or modifies \`bun.lock\`. These changes are restricted to members of the **${context.repo.owner}** organization on GitHub.\n\nIf you need a dependency or script change, please [open a discussion](https://github.com/${context.repo.owner}/${context.repo.repo}/discussions/new) describing what you need and why.\n\nClosing this PR automatically.`;
-                await github.rest.issues.createComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  issue_number: pr.number,
-                  body,
-                });
-
-                await github.rest.pulls.update({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  pull_number: pr.number,
-                  state: 'closed'
-                });
-
-                const reason = invalidPackageJson
-                  ? 'package.json is invalid.'
-                  : 'dependency and script changes are restricted to organization members.';
-                console.log(`Closed PR #${pr.number}: ${reason}`);
-              } catch (error) {
-                core.setFailed(`Could not process PR #${pr.number}: ${error.message}`);
+              const changesDependencies = files.some(file =>
+                dependencyFiles.has(file.filename) ||
+                dependencyFiles.has(file.previous_filename)
+              );
+              if (!changesDependencies) {
+                continue;
               }
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                body: `This PR modifies dependency files (\`package.json\` or \`bun.lock\`), which is restricted to members of the **${context.repo.owner}** organization on GitHub.\n\nIf you need a dependency change, please [open a discussion](https://github.com/${context.repo.owner}/${context.repo.repo}/discussions/new) describing what you need and why.\n\nClosing this PR automatically.`
+              });
+
+              await github.rest.pulls.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                state: 'closed'
+              });
+
+              console.log(`Closed PR #${pr.number}: dependency changes are restricted to organization members.`);
             }
