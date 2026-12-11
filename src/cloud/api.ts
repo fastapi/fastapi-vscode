@@ -296,7 +296,7 @@ export class ApiService {
     expires_in?: number
     interval?: number
   }> {
-    const response = await fetch(`${this.baseUrl}/login/device/authorization`, {
+    const response = await fetch(`${this.baseUrl}/device/code`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -339,12 +339,14 @@ export class ApiService {
     intervalMs = 5000,
     signal?: AbortSignal,
   ): Promise<string> {
+    let waitMs = intervalMs
+
     while (true) {
       if (signal?.aborted) {
         throw new Error("Sign-in cancelled")
       }
 
-      const response = await fetch(`${this.baseUrl}/login/device/token`, {
+      const response = await fetch(`${this.baseUrl}/token`, {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -366,8 +368,14 @@ export class ApiService {
       if (response.ok && data.access_token) {
         return data.access_token
       }
-      if (data.error === "authorization_pending") {
-        await new Promise((resolve) => setTimeout(resolve, intervalMs))
+      if (data.error === "slow_down") {
+        waitMs += 5000
+      }
+      if (
+        data.error === "authorization_pending" ||
+        data.error === "slow_down"
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs))
       } else if (data.error === "expired_token") {
         throw new Error("Device code has expired")
       } else {
