@@ -43,7 +43,7 @@ suite("cloud/api", () => {
       })
 
       const [url, options] = fetchStub.firstCall.args
-      assert.strictEqual(url, `${DEFAULT_BASE_URL}/login/device/authorization`)
+      assert.strictEqual(url, `${DEFAULT_BASE_URL}/device/code`)
       assert.strictEqual(options?.method, "POST")
       assert.ok(
         (options?.headers as Record<string, string> | undefined)?.[
@@ -191,7 +191,7 @@ suite("cloud/api", () => {
 
   suite("pollDeviceToken", () => {
     test("returns token on success", async () => {
-      sinon
+      const fetchStub = sinon
         .stub(globalThis, "fetch")
         .resolves(mockResponse({ access_token: "test_token_123" }))
 
@@ -201,6 +201,10 @@ suite("cloud/api", () => {
       )
 
       assert.strictEqual(result, "test_token_123")
+      assert.strictEqual(
+        fetchStub.firstCall.args[0],
+        `${DEFAULT_BASE_URL}/token`,
+      )
     })
 
     test("polls on authorization_pending then succeeds", async () => {
@@ -225,6 +229,34 @@ suite("cloud/api", () => {
       const result = await resultPromise
 
       assert.strictEqual(result, "token_after_poll")
+      assert.strictEqual(fetchStub.callCount, 2)
+
+      clock.restore()
+    })
+
+    test("waits five seconds longer after slow_down", async () => {
+      const clock = sinon.useFakeTimers()
+      const fetchStub = sinon.stub(globalThis, "fetch")
+
+      fetchStub
+        .onFirstCall()
+        .resolves(mockResponse({ error: "slow_down" }, false, 400))
+      fetchStub
+        .onSecondCall()
+        .resolves(mockResponse({ access_token: "token_after_slow_down" }))
+
+      const resultPromise = new ApiService().pollDeviceToken(
+        "test-client",
+        "dc_123",
+        100,
+      )
+
+      await clock.tickAsync(5000)
+      assert.strictEqual(fetchStub.callCount, 1)
+
+      await clock.tickAsync(100)
+
+      assert.strictEqual(await resultPromise, "token_after_slow_down")
       assert.strictEqual(fetchStub.callCount, 2)
 
       clock.restore()
