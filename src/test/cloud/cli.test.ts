@@ -1,5 +1,6 @@
 import * as assert from "node:assert/strict"
 import { tmpdir } from "node:os"
+import { join } from "node:path"
 import sinon from "sinon"
 import * as vscode from "vscode"
 import { minimumCloudCliVersion } from "../../../package.json"
@@ -113,4 +114,25 @@ suite("cloud/CLI dependency", () => {
       "Manage Workspace Trust",
     )
   })
+
+  const testDir = process.env.FASTAPI_CLOUD_TEST_DIR
+  if (testDir) {
+    suite("installed CLI", () => {
+      test("reads the version through the selected interpreter", async () => {
+        const uri = vscode.Uri.file(join(testDir, "bin", "python"))
+        selectPython(uri)
+        assert.equal((await resolveCloudCli(root))?.executable, uri.fsPath)
+      })
+
+      test("reads the version on PATH when the host forces color", async () => {
+        sinon.stub(process, "env").value({
+          ...process.env,
+          PATH: join(testDir, "bin"),
+          TERM: "xterm-256color",
+          FORCE_COLOR: "1",
+        })
+        assert.equal((await resolveCloudCli(undefined))?.executable, "fastapi")
+      })
+    })
+  }
 })
