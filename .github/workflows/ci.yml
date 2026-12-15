@@ -32,9 +32,6 @@ jobs:
       fail-fast: false
       matrix:
         cli: [minimum, latest]
-    env:
-      FASTAPI_CLOUD_TEST_DIR: ${{ runner.temp }}/cloud-cli
-      FASTAPI_CLOUD_CLI_CONFIG_DIR: ${{ runner.temp }}/cloud-cli/config
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -49,6 +46,7 @@ jobs:
       - name: Install Cloud CLI
         env:
           CLI_RELEASE: ${{ matrix.cli }}
+          FASTAPI_CLOUD_TEST_DIR: ${{ runner.temp }}/cloud-cli
         run: |
           requirement=fastapi-cloud-cli
           if [[ "$CLI_RELEASE" == minimum ]]; then
@@ -58,3 +56,6 @@ jobs:
           uv venv "$FASTAPI_CLOUD_TEST_DIR"
           uv pip install --python "$FASTAPI_CLOUD_TEST_DIR" "fastapi[standard]" "$requirement"
       - run: xvfb-run -a bunx vscode-test --run dist/test/cloud/cli.test.js --fgrep "installed CLI" --fail-zero
+        env:
+          FASTAPI_CLOUD_TEST_DIR: ${{ runner.temp }}/cloud-cli
+          FASTAPI_CLOUD_CLI_CONFIG_DIR: ${{ runner.temp }}/cloud-cli/config
