@@ -25,6 +25,7 @@
   "engines": {
     "vscode": "^1.95.0"
   },
+  "minimumCloudCliVersion": "0.29.2",
   "main": "./dist/extension.js",
   "browser": "./dist/web/extension.js",
   "activationEvents": [
