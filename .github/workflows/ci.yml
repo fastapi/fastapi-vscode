@@ -25,3 +25,36 @@ jobs:
       - run: bun run test:scripts
       - run: bun run compile
       - run: xvfb-run -a bun run test:coverage
+
+  cloud-cli:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cli: [minimum, latest]
+    env:
+      FASTAPI_CLOUD_TEST_DIR: ${{ runner.temp }}/cloud-cli
+      FASTAPI_CLOUD_CLI_CONFIG_DIR: ${{ runner.temp }}/cloud-cli/config
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.3.12
+          cache: bun
+      - run: bun ci
+      - run: bun run compile
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install Cloud CLI
+        env:
+          CLI_RELEASE: ${{ matrix.cli }}
+        run: |
+          requirement=fastapi-cloud-cli
+          if [[ "$CLI_RELEASE" == minimum ]]; then
+            minimum=$(bun -p 'require("./package.json").minimumCloudCliVersion')
+            requirement="fastapi-cloud-cli==$minimum"
+          fi
+          uv venv "$FASTAPI_CLOUD_TEST_DIR"
+          uv pip install --python "$FASTAPI_CLOUD_TEST_DIR" "fastapi[standard]" "$requirement"
+      - run: xvfb-run -a bunx vscode-test --run dist/test/cloud/cli.test.js --fgrep "installed CLI" --fail-zero
