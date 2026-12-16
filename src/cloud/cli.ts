@@ -9,6 +9,11 @@ interface CloudCliCommand {
   cwd?: string
 }
 
+interface CloudCliOptions {
+  timeout?: number
+  signal?: AbortSignal
+}
+
 function hasCloudCliHost() {
   return typeof process !== "undefined" && !!process.versions?.node
 }
@@ -16,7 +21,8 @@ function hasCloudCliHost() {
 async function runCloudCli(
   { executable, args, cwd }: CloudCliCommand,
   commandArgs: string[],
-  { timeout = 10_000, signal }: { timeout?: number; signal?: AbortSignal } = {},
+  { timeout = 10_000, signal }: CloudCliOptions = {},
+  env = process.env,
 ) {
   // The browser extension host can't load Node modules.
   const { execFile } = await import("node:child_process")
@@ -28,7 +34,7 @@ async function runCloudCli(
     {
       cwd,
       env: {
-        ...process.env,
+        ...env,
         FASTAPI_CLOUD_CLI_CONFIG_DIR: await getCloudCliConfigDir(),
       },
       signal,
@@ -46,21 +52,27 @@ function readCliVersionOutput(command: CloudCliCommand) {
 async function runCloudCliJson<T>(
   command: CloudCliCommand,
   args: string[],
-  options?: { timeout?: number; signal?: AbortSignal },
+  options?: CloudCliOptions,
 ): Promise<{ data?: T }> {
+  // Cloud commands use the signed-in user's credentials.
+  const env = { ...process.env }
+  delete env.FASTAPI_CLOUD_TOKEN
+
   try {
-    return JSON.parse(await runCloudCli(command, [...args, "--json"], options))
+    return JSON.parse(
+      await runCloudCli(command, [...args, "--json"], options, env),
+    )
   } catch (error) {
     if (options?.signal?.aborted) throw new vscode.CancellationError()
     // Subprocess errors can contain credentials. Only use known error codes.
-    let code: string | undefined
+    let cliError: { code?: string; hint?: string } | undefined
     const stdout = (error as { stdout?: string } | undefined)?.stdout
     if (typeof stdout === "string") {
       try {
-        code = JSON.parse(stdout).error?.code
+        cliError = JSON.parse(stdout).error
       } catch {}
     }
-    switch (code) {
+    switch (cliError?.code) {
       case "cancelled":
         throw new vscode.CancellationError()
       case "network_error":
@@ -71,6 +83,19 @@ async function runCloudCliJson<T>(
         throw new Error("FastAPI Cloud denied this request.")
       case "not_linked":
         throw new Error("No FastAPI Cloud app is linked to this folder.")
+      case "not_logged_in":
+        throw new Error("Please sign in to FastAPI Cloud first.")
+      case "invalid_input":
+        // CLI 0.29.2 identifies an oversized archive with this hint.
+        if (
+          cliError.hint ===
+          "You can exclude files from the deployment with a .fastapicloudignore file."
+        ) {
+          throw new Error(
+            "The archive is too large. Exclude files with .fastapicloudignore.",
+          )
+        }
+        break
       case "timeout":
         throw new Error(
           "The FastAPI Cloud request timed out. Please try again.",

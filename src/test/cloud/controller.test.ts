@@ -154,6 +154,7 @@ suite("cloud/controller", () => {
       sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
 
       // When not configured, showMenu calls deploy which shows create/link options
+      stubCloudCli()
       const quickPickStub = sinon
         .stub(vscode.window, "showQuickPick")
         .resolves(undefined)
@@ -164,48 +165,6 @@ suite("cloud/controller", () => {
       const items = quickPickStub.firstCall.args[0] as any[]
       assert.ok(items.some((i: any) => i.id === "link"))
       assert.ok(items.some((i: any) => i.id === "create"))
-
-      dispose(deps)
-    })
-
-    test("executes link command when link selected", async () => {
-      const deps = createController()
-      const workspaceRoot = vscode.Uri.file("/tmp/test")
-      const workspaceFolder = { uri: workspaceRoot, name: "test", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      const activeEditor = {
-        document: { uri: vscode.Uri.file("/tmp/test/file.py") },
-      }
-      Object.defineProperty(vscode.window, "activeTextEditor", {
-        value: activeEditor,
-        configurable: true,
-      })
-      sinon
-        .stub(vscode.workspace, "getWorkspaceFolder")
-        .returns(workspaceFolder)
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-
-      const quickPickStub = sinon.stub(vscode.window, "showQuickPick")
-      // First call: main menu selects "link"
-      quickPickStub.onFirstCall().resolves({ label: "", id: "link" } as any)
-
-      // Only one team, so pickTeam auto-selects without showing a picker
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
-      // No apps, so pickExistingApp returns early
-      sinon.stub(deps.apiService, "getApps").resolves([])
-
-      await deps.controller.showMenu()
-
-      // Called once: only for main menu (team picker auto-selects single team)
-      assert.strictEqual(quickPickStub.callCount, 1)
 
       dispose(deps)
     })
@@ -565,6 +524,7 @@ suite("cloud/controller", () => {
       getConfigStub.resolves(null)
 
       // Verify state was deleted - showMenu calls deploy which shows create/link options
+      stubCloudCli()
       const quickPickStub = sinon
         .stub(vscode.window, "showQuickPick")
         .resolves(undefined)

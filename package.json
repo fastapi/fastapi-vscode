@@ -362,7 +362,6 @@
   "dependencies": {
     "p-map": "^7.1.1",
     "posthog-node": "^6.0.6",
-    "tinytar": "^0.1.0",
     "toml": "^5.0.1",
     "web-tree-sitter": "^0.27.2"
   },

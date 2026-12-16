@@ -45,6 +45,7 @@ export enum DeploymentStatus {
   building = "building",
   extracting = "extracting",
   extracting_failed = "extracting_failed",
+  extracting_failed_archive_too_large = "extracting_failed_archive_too_large",
   building_image = "building_image",
   building_image_failed = "building_image_failed",
   deploying = "deploying",
@@ -58,6 +59,7 @@ export enum DeploymentStatus {
 
 export const failedStatuses: DeploymentStatus[] = [
   DeploymentStatus.extracting_failed,
+  DeploymentStatus.extracting_failed_archive_too_large,
   DeploymentStatus.building_image_failed,
   DeploymentStatus.deploying_failed,
   DeploymentStatus.verifying_failed,
@@ -71,6 +73,7 @@ export const statusMessages: Record<DeploymentStatus, string> = {
   [DeploymentStatus.building]: "Building...",
   [DeploymentStatus.extracting]: "Extracting...",
   [DeploymentStatus.extracting_failed]: "Extraction failed",
+  [DeploymentStatus.extracting_failed_archive_too_large]: "Archive too large",
   [DeploymentStatus.building_image]: "Building...",
   [DeploymentStatus.building_image_failed]: "Build failed",
   [DeploymentStatus.deploying]: "Deploying...",
@@ -86,11 +89,6 @@ export interface Config {
   app_id: string
   team_id: string
   app_slug?: string
-}
-
-export interface UploadInfo {
-  url: string
-  fields: Record<string, string>
 }
 
 export interface User {
