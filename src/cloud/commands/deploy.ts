@@ -1,24 +1,11 @@
 import * as vscode from "vscode"
-import {
-  trackCloudAppOpened,
-  trackCloudDashboardOpened,
-} from "../../utils/telemetry"
+import { trackCloudDashboardOpened } from "../../utils/telemetry"
 import type { ApiService } from "../api"
 import { AUTH_PROVIDER_ID } from "../auth"
 import { cloudCli } from "../cli"
 import type { ConfigService } from "../config"
-import {
-  type Deployment,
-  DeploymentStatus,
-  failedStatuses,
-  statusMessages,
-} from "../types"
 import { ui } from "../ui/dialogs"
 import { createNewApp, pickExistingApp, pickTeam } from "../ui/pickers"
-
-// 300 attempts x 2 seconds = 10 minutes maximum
-const MAX_POLL_ATTEMPTS = 300
-const DEPLOYMENT_POLL_INTERVAL_MS = 2000
 
 export interface DeployContext {
   workspaceRoot: vscode.Uri | null
@@ -33,10 +20,6 @@ export async function deploy(context: DeployContext): Promise<boolean> {
   if (!workspaceRoot) {
     ui.showErrorMessage("No workspace folder open")
     return false
-  }
-
-  const updateStatus = (text: string) => {
-    statusBarItem.text = `$(sync~spin) ${text}`
   }
 
   const session = await vscode.authentication.getSession(AUTH_PROVIDER_ID, [], {
@@ -93,67 +76,29 @@ export async function deploy(context: DeployContext): Promise<boolean> {
   }
 
   try {
-    updateStatus("Preparing and uploading...")
-    const { data: deployment } = await cloudCli.runCloudCliJson<{
-      deployment_id: string
+    statusBarItem.text = "$(sync~spin) Preparing and uploading..."
+    const { data } = await cloudCli.runCloudCliJson<{
       dashboard_url: string
     }>(command, ["deploy", "--app-id", config.app_id], {
       timeout: 0,
     })
-    if (!deployment?.deployment_id) {
+    const dashboardUrl = data?.dashboard_url
+    if (!dashboardUrl) {
       throw new Error(
         "Could not confirm the upload. Check the dashboard before trying again.",
       )
     }
 
-    updateStatus("Waiting for build...")
-    const result = await pollDeploymentStatus(
-      apiService,
-      deployment.deployment_id,
-      updateStatus,
-    ).catch(() => null)
-    const dashboard = result?.dashboard_url || deployment.dashboard_url
-    const dashboardAction = dashboard ? ["View Dashboard"] : []
-
-    const isSuccess =
-      result !== null &&
-      (result.status === DeploymentStatus.success ||
-        result.status === DeploymentStatus.verifying_skipped)
-    let action: string | undefined
-
-    if (isSuccess) {
-      statusBarItem.text = `$(cloud) ${config.app_slug ?? "Deployed"}`
-      action = await ui.showInformationMessage(
-        "Deployed successfully!",
-        "Open App",
-        ...dashboardAction,
-      )
-
-      if (action === "Open App" && result.url) {
-        vscode.env.openExternal(vscode.Uri.parse(result.url))
-        trackCloudAppOpened(config.app_id)
-      }
-    } else if (result) {
-      statusBarItem.text = "$(cloud) Deploy failed"
-      action = await ui.showErrorMessage(
-        result.status === DeploymentStatus.extracting_failed_archive_too_large
-          ? "The extracted archive is too large. Exclude files with .fastapicloudignore."
-          : "Deployment failed.",
-        ...dashboardAction,
-      )
-    } else {
-      statusBarItem.text = "$(cloud) Deployment uploaded"
-      action = await ui.showInformationMessage(
-        "Upload complete. We couldn't confirm the deployment status.",
-        ...dashboardAction,
-      )
-    }
-
-    if (action === "View Dashboard" && dashboard) {
-      vscode.env.openExternal(vscode.Uri.parse(dashboard))
+    statusBarItem.text = `$(cloud) ${config.app_slug ?? "Upload complete"}`
+    const action = await ui.showInformationMessage(
+      "Upload complete",
+      "View Dashboard",
+    )
+    if (action === "View Dashboard") {
+      void vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
       trackCloudDashboardOpened(config.app_id)
     }
-    return isSuccess
+    return true
   } catch (error) {
     statusBarItem.text = "$(cloud) Deploy failed"
     void ui.showErrorMessage(
@@ -161,35 +106,4 @@ export async function deploy(context: DeployContext): Promise<boolean> {
     )
     return false
   }
-}
-
-async function pollDeploymentStatus(
-  apiService: ApiService,
-  deploymentId: string,
-  updateStatus: (text: string) => void,
-): Promise<Deployment | null> {
-  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
-    const deployment = await apiService.getDeployment(deploymentId)
-
-    if (
-      deployment.status === DeploymentStatus.success ||
-      deployment.status === DeploymentStatus.verifying_skipped
-    ) {
-      return deployment
-    }
-
-    if (failedStatuses.includes(deployment.status)) {
-      return deployment
-    }
-
-    const message =
-      statusMessages[deployment.status] || `Status: ${deployment.status}`
-    updateStatus(message)
-
-    await new Promise((resolve) =>
-      setTimeout(resolve, DEPLOYMENT_POLL_INTERVAL_MS),
-    )
-  }
-
-  return null
 }

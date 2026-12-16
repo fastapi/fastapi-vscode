@@ -3,14 +3,7 @@ import { DEFAULT_BASE_URL, DEFAULT_DASHBOARD_URL } from "../env"
 import { getExtensionVersion } from "../extension"
 import { log } from "../utils/logger"
 import { AUTH_PROVIDER_ID } from "./auth"
-import type {
-  App,
-  Deployment,
-  ListResponse,
-  Team,
-  TeamAccess,
-  User,
-} from "./types"
+import type { App, ListResponse, Team, TeamAccess, User } from "./types"
 
 // Short, so signing out doesn't hang when FastAPI Cloud is slow.
 const LOGOUT_TIMEOUT_MS = 5000
@@ -158,10 +151,6 @@ export class ApiService {
       method: "POST",
       body: JSON.stringify({ team_id: teamId, name }),
     })
-  }
-
-  async getDeployment(deploymentId: string): Promise<Deployment> {
-    return this.request<Deployment>(`/deployments/${deploymentId}`)
   }
 
   async getAppLogs(options: {

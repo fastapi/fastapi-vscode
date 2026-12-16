@@ -2,7 +2,6 @@ import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
 import { deploy } from "../../../cloud/commands/deploy"
-import { DeploymentStatus } from "../../../cloud/types"
 import { ui } from "../../../cloud/ui/dialogs"
 import {
   mockApiService,
@@ -12,14 +11,8 @@ import {
 
 const workspaceRoot = vscode.Uri.file("/test/workspace")
 const config = { app_id: "app123", team_id: "team123", app_slug: "test-app" }
-const deployment = {
-  id: "deploy123",
-  slug: "deploy-slug",
-  status: DeploymentStatus.success,
-  url: "https://app.example.com",
-  dashboard_url:
-    "https://dashboard.fastapicloud.com/team/apps/test-app/deployments",
-}
+const dashboardUrl =
+  "https://dashboard.fastapicloud.com/team/apps/test-app/deployments"
 
 function createContext(root: vscode.Uri | null = workspaceRoot) {
   const configService = mockConfigService()
@@ -41,13 +34,9 @@ function stubDeployment() {
   })
   const cli = stubCloudCli()
   cli.run.resolves({
-    data: {
-      deployment_id: deployment.id,
-      dashboard_url: deployment.dashboard_url,
-    },
+    data: { dashboard_url: dashboardUrl },
   })
   const context = createContext()
-  context.apiService.getDeployment.resolves(deployment)
   const showInfo = sinon.stub(ui, "showInformationMessage").resolves()
   const showError = sinon.stub(ui, "showErrorMessage").resolves()
   const open = sinon.stub(vscode.env, "openExternal").resolves(true)
@@ -90,7 +79,7 @@ suite("cloud/commands/deploy", () => {
       id: config.app_id,
       slug: config.app_slug,
       team_id: team.id,
-      url: deployment.url,
+      url: "https://app.example.com",
     }
     context.apiService.getTeams.resolves([team])
     context.apiService.getApps.resolves([app])
@@ -113,9 +102,9 @@ suite("cloud/commands/deploy", () => {
     ])
   })
 
-  test("runs the CLI in the selected folder and opens the deployed app", async () => {
-    const { context, cli, showInfo, open } = stubDeployment()
-    showInfo.resolves("Open App")
+  test("reports upload completion and opens the CLI dashboard URL", async () => {
+    const { context, cli, showInfo, showError, open } = stubDeployment()
+    showInfo.resolves("View Dashboard")
 
     assert.strictEqual(await deploy(context), true)
     sinon.assert.calledOnceWithExactly(cli.resolve, workspaceRoot)
@@ -126,70 +115,22 @@ suite("cloud/commands/deploy", () => {
       { timeout: 0 },
     )
     sinon.assert.calledOnceWithExactly(
-      context.apiService.getDeployment,
-      deployment.id,
-    )
-    sinon.assert.calledOnceWithExactly(
       showInfo,
-      "Deployed successfully!",
-      "Open App",
+      "Upload complete",
       "View Dashboard",
     )
-    sinon.assert.calledOnceWithExactly(open, vscode.Uri.parse(deployment.url))
+    sinon.assert.notCalled(showError)
+    sinon.assert.calledOnceWithExactly(open, vscode.Uri.parse(dashboardUrl))
   })
 
-  test("shows the archive-size rejection from the CLI before polling", async () => {
-    const { context, cli, showError } = stubDeployment()
+  test("shows the CLI archive-size rejection without reporting an upload", async () => {
+    const { context, cli, showInfo, showError } = stubDeployment()
     const reason =
       "The archive is too large. Exclude files with .fastapicloudignore."
     cli.run.rejects(new Error(reason))
 
     assert.strictEqual(await deploy(context), false)
     sinon.assert.calledOnceWithExactly(showError, `Deploy failed: ${reason}`)
-    sinon.assert.notCalled(context.apiService.getDeployment)
-  })
-
-  test("reports an archive that the builder rejected and links to the dashboard", async () => {
-    const { context, showError, open } = stubDeployment()
-    context.apiService.getDeployment.resolves({
-      ...deployment,
-      status: DeploymentStatus.extracting_failed_archive_too_large,
-    })
-    showError.resolves("View Dashboard")
-
-    assert.strictEqual(await deploy(context), false)
-    sinon.assert.calledOnceWithExactly(
-      showError,
-      "The extracted archive is too large. Exclude files with .fastapicloudignore.",
-      "View Dashboard",
-    )
-    sinon.assert.calledOnceWithExactly(
-      open,
-      vscode.Uri.parse(deployment.dashboard_url),
-    )
-  })
-
-  test("keeps the dashboard link when polling times out after upload", async () => {
-    const clock = sinon.useFakeTimers({ shouldClearNativeTimers: true })
-    const { context, showInfo, showError, open } = stubDeployment()
-    context.apiService.getDeployment.resolves({
-      ...deployment,
-      status: DeploymentStatus.building,
-    })
-    showInfo.resolves("View Dashboard")
-
-    const result = deploy(context)
-    await clock.tickAsync(600_000)
-
-    assert.strictEqual(await result, false)
-    assert.strictEqual(
-      context.statusBarItem.text,
-      "$(cloud) Deployment uploaded",
-    )
-    sinon.assert.notCalled(showError)
-    sinon.assert.calledOnceWithExactly(
-      open,
-      vscode.Uri.parse(deployment.dashboard_url),
-    )
+    sinon.assert.notCalled(showInfo)
   })
 })
