@@ -14,12 +14,14 @@ export interface DeployContext {
   statusBarItem: vscode.StatusBarItem
 }
 
-export async function deploy(context: DeployContext): Promise<boolean> {
+export async function deploy(
+  context: DeployContext,
+): Promise<string | undefined> {
   const { workspaceRoot, configService, apiService, statusBarItem } = context
 
   if (!workspaceRoot) {
     ui.showErrorMessage("No workspace folder open")
-    return false
+    return undefined
   }
 
   const session = await vscode.authentication.getSession(AUTH_PROVIDER_ID, [], {
@@ -33,16 +35,16 @@ export async function deploy(context: DeployContext): Promise<boolean> {
     if (result === "Sign In") {
       vscode.commands.executeCommand("fastapi-vscode.signIn")
     }
-    return false
+    return undefined
   }
 
   const command = await cloudCli.resolveCloudCli(workspaceRoot)
-  if (!command) return false
+  if (!command) return undefined
 
   let config = await configService.getConfig(workspaceRoot)
   if (!config?.app_id) {
     const team = await pickTeam(apiService)
-    if (!team) return false
+    if (!team) return undefined
 
     const choice = await ui.showQuickPick(
       [
@@ -59,7 +61,7 @@ export async function deploy(context: DeployContext): Promise<boolean> {
       ],
       { placeHolder: "Set up FastAPI Cloud" },
     )
-    if (!choice) return false
+    if (!choice) return undefined
 
     const app =
       choice.id === "create"
@@ -69,7 +71,7 @@ export async function deploy(context: DeployContext): Promise<boolean> {
             workspaceRoot.path.split("/").pop() || "my-app",
           )
         : await pickExistingApp(apiService, team)
-    if (!app) return false
+    if (!app) return undefined
 
     config = { app_id: app.id, team_id: team.id, app_slug: app.slug }
     await configService.writeConfig(workspaceRoot, config)
@@ -98,12 +100,12 @@ export async function deploy(context: DeployContext): Promise<boolean> {
       void vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
       trackCloudDashboardOpened(config.app_id)
     }
-    return true
+    return config.app_id
   } catch (error) {
     statusBarItem.text = "$(cloud) Deploy failed"
     void ui.showErrorMessage(
       `Deploy failed: ${error instanceof Error ? error.message : "Unknown error"}`,
     )
-    return false
+    return undefined
   }
 }

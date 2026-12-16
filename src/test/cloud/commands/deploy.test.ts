@@ -49,7 +49,7 @@ suite("cloud/commands/deploy", () => {
   test("shows error message when no workspace folder", async () => {
     const showError = sinon.stub(ui, "showErrorMessage")
 
-    assert.strictEqual(await deploy(createContext(null)), false)
+    assert.strictEqual(await deploy(createContext(null)), undefined)
     sinon.assert.calledOnceWithExactly(showError, "No workspace folder open")
   })
 
@@ -58,7 +58,7 @@ suite("cloud/commands/deploy", () => {
     sinon.stub(ui, "showErrorMessage").resolves("Sign In")
     const execute = sinon.stub(vscode.commands, "executeCommand").resolves()
 
-    assert.strictEqual(await deploy(createContext()), false)
+    assert.strictEqual(await deploy(createContext()), undefined)
     sinon.assert.calledOnceWithExactly(execute, "fastapi-vscode.signIn")
   })
 
@@ -66,7 +66,7 @@ suite("cloud/commands/deploy", () => {
     const { context, cli } = stubDeployment()
     cli.resolve.resolves(undefined)
 
-    assert.strictEqual(await deploy(context), false)
+    assert.strictEqual(await deploy(context), undefined)
     sinon.assert.notCalled(context.configService.getConfig)
     sinon.assert.notCalled(cli.run)
   })
@@ -89,7 +89,7 @@ suite("cloud/commands/deploy", () => {
       .resolves({ label: "Link Existing App", id: "link" } as any)
     pick.onSecondCall().resolves({ label: app.slug, app } as any)
 
-    assert.strictEqual(await deploy(context), true)
+    assert.strictEqual(await deploy(context), app.id)
     sinon.assert.calledOnceWithExactly(
       context.configService.writeConfig,
       workspaceRoot,
@@ -106,7 +106,7 @@ suite("cloud/commands/deploy", () => {
     const { context, cli, showInfo, showError, open } = stubDeployment()
     showInfo.resolves("View Dashboard")
 
-    assert.strictEqual(await deploy(context), true)
+    assert.strictEqual(await deploy(context), config.app_id)
     sinon.assert.calledOnceWithExactly(cli.resolve, workspaceRoot)
     sinon.assert.calledOnceWithExactly(
       cli.run,
@@ -129,7 +129,7 @@ suite("cloud/commands/deploy", () => {
       "The archive is too large. Exclude files with .fastapicloudignore."
     cli.run.rejects(new Error(reason))
 
-    assert.strictEqual(await deploy(context), false)
+    assert.strictEqual(await deploy(context), undefined)
     sinon.assert.calledOnceWithExactly(showError, `Deploy failed: ${reason}`)
     sinon.assert.notCalled(showInfo)
   })

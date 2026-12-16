@@ -109,6 +109,36 @@ function dispose(deps: ReturnType<typeof createController>) {
 suite("cloud/controller", () => {
   teardown(() => sinon.restore())
 
+  test("refreshes app metadata only when the uploaded app differs from the cache", async () => {
+    const deps = createController()
+    try {
+      const root = await initializeWithApp(deps)
+      const getApp = deps.apiService.getApp as sinon.SinonStub
+      const getTeam = deps.apiService.getTeam as sinon.SinonStub
+      const getConfig = deps.configService.getConfig as sinon.SinonStub
+      const { run } = stubCloudCli()
+      run.resolves({ data: { dashboard_url: "https://example.com/dashboard" } })
+      sinon.stub(vscode.window, "showInformationMessage").resolves()
+
+      await deps.controller.deploy(root)
+
+      sinon.assert.calledOnceWithExactly(getApp, testApp.id)
+      sinon.assert.calledOnceWithExactly(getTeam, testTeam.id)
+
+      const newApp = { ...testApp, id: "a2", slug: "new-app" }
+      getApp.withArgs(newApp.id).resolves(newApp)
+      getConfig.resolves({ app_id: newApp.id, team_id: testTeam.id })
+
+      await deps.controller.deploy(root)
+
+      assert.deepStrictEqual(getApp.args, [[testApp.id], [newApp.id]])
+      sinon.assert.calledTwice(getTeam)
+      assert.strictEqual(deps.statusBar.text, "$(cloud) new-app")
+    } finally {
+      dispose(deps)
+    }
+  })
+
   suite("showMenu", () => {
     test("calls signIn when not logged in", async () => {
       const deps = createController()
