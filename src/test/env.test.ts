@@ -14,6 +14,8 @@ function makeDeps(overrides: EnvironmentDeps = {}): Required<EnvironmentDeps> {
     homedir: () => "/Users/test",
     platform: () => "darwin" as NodeJS.Platform,
     getAppData: () => undefined,
+    getConfigHome: () => undefined,
+    getConfigOverride: () => undefined,
     readFile: sinon.stub().rejects(new Error("ENOENT")),
     pathJoin: path.join,
     ...overrides,
@@ -45,6 +47,23 @@ suite("env/loadEnvironment", () => {
       assert.strictEqual(
         readFile.firstCall.args[0],
         "/home/test/.config/fastapi-cli/cli.json",
+      )
+    })
+
+    test("honors the CLI config override ahead of XDG_CONFIG_HOME", async () => {
+      const readFile = sinon.stub().rejects(new Error("ENOENT"))
+      await loadEnvironment(
+        makeDeps({
+          platform: () => "linux",
+          homedir: () => "/home/test",
+          getConfigHome: () => "/xdg-config",
+          getConfigOverride: () => "~/cloud-settings",
+          readFile,
+        }),
+      )
+      assert.strictEqual(
+        readFile.firstCall.args[0],
+        "/home/test/cloud-settings/cli.json",
       )
     })
 

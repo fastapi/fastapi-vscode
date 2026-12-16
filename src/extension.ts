@@ -247,7 +247,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Auth provider must be registered regardless of workspace,
     // so sign-in works from command palette and Accounts menu in vscode.dev
-    const authProvider = new CloudAuthenticationProvider(context, apiService)
+    const authProvider = new CloudAuthenticationProvider(
+      context,
+      apiService,
+      getActiveWorkspaceFolder,
+    )
     await authProvider.startWatching()
 
     context.subscriptions.push(

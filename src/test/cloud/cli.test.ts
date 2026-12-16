@@ -63,7 +63,7 @@ suite("cloud/CLI dependency", () => {
     )
   })
 
-  test("shows uv tool setup when the CLI check fails in an empty window", async () => {
+  test("shows a brief setup message when the CLI check fails in an empty window", async () => {
     checkVersion.rejects(new Error("private stderr"))
     assert.equal(await resolveCloudCli(undefined, checkVersion), undefined)
     sinon.assert.calledOnceWithExactly(checkVersion, {
@@ -74,25 +74,18 @@ suite("cloud/CLI dependency", () => {
     sinon.assert.notCalled(getExtension)
     sinon.assert.calledOnceWithExactly(
       notification,
-      sinon.match(
-        /Install or update.*uv tool install.*fastapi\[standard\].*on PATH.*run the command again/,
-      ),
+      `Install or update the FastAPI Cloud CLI to ${minimumCloudCliVersion} or newer.`,
     )
-    assert.doesNotMatch(notification.firstCall.args[0], /private stderr/)
   })
 
-  test("prompts for an update on the remote host when the CLI is below the minimum", async () => {
+  test("prompts for an update in the selected environment when the CLI is too old", async () => {
     selectPython()
-    sinon.stub(vscode.env, "remoteName").value("codespaces")
     checkVersion.resolves("FastAPI Cloud CLI version: 0.29.1")
     assert.equal(await resolveCloudCli(root, checkVersion), undefined)
     sinon.assert.calledOnce(checkVersion)
-    const message = notification.firstCall.args[0]
-    assert.match(message, /Update the FastAPI Cloud tools.*Found 0\.29\.1/)
-    assert.ok(message.includes(minimumCloudCliVersion))
-    assert.match(
-      message,
-      /remote workspace host.*uv add --dev.*uv pip install --upgrade/,
+    sinon.assert.calledOnceWithExactly(
+      notification,
+      `Update the FastAPI Cloud CLI to ${minimumCloudCliVersion} or newer in the selected Python environment.`,
     )
   })
 
