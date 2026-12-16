@@ -6,6 +6,7 @@ import * as vscode from "vscode"
 import { type DiscoveryStats, discoverFastAPIApps } from "./appDiscovery"
 import { ApiService } from "./cloud/api"
 import { AUTH_PROVIDER_ID, CloudAuthenticationProvider } from "./cloud/auth"
+import { cloudCli } from "./cloud/cli"
 import { LOGS_VIEW_ID, LogsViewProvider } from "./cloud/commands/logs"
 import { ConfigService } from "./cloud/config"
 import { CloudController, getActiveWorkspaceFolder } from "./cloud/controller"
@@ -239,16 +240,14 @@ export async function activate(context: vscode.ExtensionContext) {
     .getConfiguration("fastapi")
     .get<boolean>("cloud.enabled", true)
 
-  if (cloudEnabled) {
+  if (cloudEnabled && cloudCli.hasCloudCliHost()) {
     const env = await loadEnvironment()
 
     const configService = new ConfigService()
     const apiService = new ApiService(env.baseUrl, env.dashboardUrl)
 
-    // Auth provider must be registered regardless of workspace,
-    // so sign-in works from command palette and Accounts menu in vscode.dev
+    // Register the provider even in an empty desktop window.
     const authProvider = new CloudAuthenticationProvider(
-      context,
       apiService,
       getActiveWorkspaceFolder,
     )

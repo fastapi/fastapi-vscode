@@ -28,6 +28,8 @@ CodeLens links appear above HTTP client calls like `client.get('/items')`, letti
 
 Deploy your application directly to [FastAPI Cloud](https://fastapicloud.com/) from the status bar with zero config or frustration.
 
+FastAPI Cloud features require VS Code Desktop or a remote environment such as GitHub Codespaces.
+
 ![Deploy GIF](media/walkthrough/deploy.gif)
 
 ### View FastAPI Cloud application logs
