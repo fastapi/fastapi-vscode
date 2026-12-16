@@ -2,12 +2,7 @@ import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
 import { ApiService } from "../../../cloud/api"
-import {
-  createAndLinkProject,
-  linkProject,
-  unlinkProject,
-} from "../../../cloud/commands/project"
-import { ConfigService } from "../../../cloud/config"
+import { linkProject, unlinkProject } from "../../../cloud/commands/project"
 import type { App, Team, WorkspaceState } from "../../../cloud/types"
 import { stubCloudCli } from "../../testUtils"
 
@@ -27,11 +22,9 @@ const testApp2: App = {
 
 suite("cloud/commands/project", () => {
   let apiService: ApiService
-  let configService: ConfigService
 
   setup(() => {
     apiService = new ApiService()
-    configService = new ConfigService()
   })
 
   teardown(() => sinon.restore())
@@ -122,94 +115,6 @@ suite("cloud/commands/project", () => {
       const result = await linkProject(apiService, workspaceRoot)
 
       sinon.assert.notCalled(run)
-      assert.strictEqual(result, null)
-    })
-  })
-
-  suite("createAndLinkProject", () => {
-    test("creates new app and links project", async () => {
-      const workspaceRoot = vscode.Uri.file("/tmp/test")
-      const workspaceFolder = { uri: workspaceRoot, name: "test", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      sinon.stub(apiService, "getTeams").resolves([testTeam])
-      sinon.stub(vscode.window, "showInputBox").resolves("my-new-app")
-      sinon.stub(apiService, "createApp").resolves(testApp)
-
-      const writeStub = sinon.stub(configService, "writeConfig").resolves()
-      sinon
-        .stub(vscode.window, "showInformationMessage")
-        .resolves(undefined as any)
-
-      const result = await createAndLinkProject(
-        apiService,
-        configService,
-        workspaceRoot,
-      )
-
-      assert.ok(writeStub.calledOnce)
-      assert.strictEqual(
-        writeStub.firstCall.args[0].toString(),
-        workspaceRoot.toString(),
-      )
-      assert.deepStrictEqual(writeStub.firstCall.args[1], {
-        app_id: "a1",
-        team_id: "t1",
-      })
-      assert.strictEqual(result?.toString(), workspaceRoot.toString())
-    })
-
-    test("returns null when team selection cancelled", async () => {
-      const workspaceRoot = vscode.Uri.file("/tmp/test")
-      const workspaceFolder = { uri: workspaceRoot, name: "test", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      sinon
-        .stub(apiService, "getTeams")
-        .resolves([testTeam, { id: "t2", name: "Team 2", slug: "team-2" }])
-      sinon.stub(vscode.window, "showQuickPick").resolves(undefined)
-
-      const writeStub = sinon.stub(configService, "writeConfig").resolves()
-
-      const result = await createAndLinkProject(
-        apiService,
-        configService,
-        workspaceRoot,
-      )
-
-      assert.ok(!writeStub.called)
-      assert.strictEqual(result, null)
-    })
-
-    test("returns null when app name input cancelled", async () => {
-      const workspaceRoot = vscode.Uri.file("/tmp/test")
-      const workspaceFolder = { uri: workspaceRoot, name: "test", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      sinon.stub(apiService, "getTeams").resolves([testTeam])
-      sinon.stub(vscode.window, "showInputBox").resolves(undefined)
-
-      const writeStub = sinon.stub(configService, "writeConfig").resolves()
-
-      const result = await createAndLinkProject(
-        apiService,
-        configService,
-        workspaceRoot,
-      )
-
-      assert.ok(!writeStub.called)
       assert.strictEqual(result, null)
     })
   })

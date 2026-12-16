@@ -5,14 +5,8 @@ import {
 } from "../../utils/telemetry"
 import type { ApiService } from "../api"
 import { cloudCli } from "../cli"
-import type { ConfigService } from "../config"
 import type { WorkspaceState } from "../types"
-import {
-  createNewApp,
-  pickExistingApp,
-  pickTeam,
-  pickWorkspaceFolder,
-} from "../ui/pickers"
+import { pickExistingApp, pickTeam, pickWorkspaceFolder } from "../ui/pickers"
 
 export async function linkProject(
   apiService: ApiService,
@@ -39,32 +33,6 @@ export async function linkProject(
     app.id,
     "--force",
   ])
-  trackCloudProjectLinked(app.slug)
-  vscode.window.showInformationMessage(`Linked to ${app.slug}`)
-  return targetFolder
-}
-
-export async function createAndLinkProject(
-  apiService: ApiService,
-  configService: ConfigService,
-  workspaceRoot?: vscode.Uri,
-): Promise<vscode.Uri | null> {
-  const targetFolder =
-    workspaceRoot ??
-    (await pickWorkspaceFolder("Select workspace folder to link"))
-  if (!targetFolder) return null
-
-  const team = await pickTeam(apiService)
-  if (!team) return null
-
-  const folderName = targetFolder.path.split("/").pop() || "my-app"
-  const app = await createNewApp(apiService, team, folderName)
-  if (!app) return null
-
-  await configService.writeConfig(targetFolder, {
-    app_id: app.id,
-    team_id: team.id,
-  })
   trackCloudProjectLinked(app.slug)
   vscode.window.showInformationMessage(`Linked to ${app.slug}`)
   return targetFolder

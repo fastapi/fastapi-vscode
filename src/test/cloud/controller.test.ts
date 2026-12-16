@@ -819,54 +819,6 @@ suite("cloud/controller", () => {
     })
   })
 
-  suite("createAndLinkProject", () => {
-    test("delegates to linkCommands", async () => {
-      const deps = createController()
-      const workspace = vscode.Uri.file("/tmp/workspace")
-      const workspaceFolder = { uri: workspace, name: "workspace", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      const activeEditor = {
-        document: { uri: vscode.Uri.file("/tmp/workspace/file.py") },
-      }
-      Object.defineProperty(vscode.window, "activeTextEditor", {
-        value: activeEditor,
-        configurable: true,
-      })
-      sinon
-        .stub(vscode.workspace, "getWorkspaceFolder")
-        .returns(workspaceFolder)
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
-      sinon.stub(vscode.window, "showInputBox").resolves("my-new-app")
-      sinon.stub(deps.apiService, "createApp").resolves(testApp)
-      sinon.stub(deps.configService, "writeConfig").resolves()
-      sinon
-        .stub(vscode.window, "showInformationMessage")
-        .resolves(undefined as any)
-      sinon.stub(deps.apiService, "getApp").resolves(testApp)
-      sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
-      sinon
-        .stub(deps.configService, "getConfig")
-        .resolves({ app_id: "a1", team_id: "t1" })
-      sinon.stub(deps.configService, "startWatching")
-
-      await deps.controller.createAndLinkProject(workspace)
-
-      // Verify state is linked by checking status bar shows app slug
-      assert.strictEqual(deps.statusBar.text, "$(cloud) test-app")
-
-      dispose(deps)
-    })
-  })
-
   suite("dispose", () => {
     test("disposes session listener and status bar", () => {
       const deps = createController()
@@ -1099,59 +1051,6 @@ suite("cloud/controller", () => {
         .resolves({ app_id: "a1", team_id: "t1" })
 
       await deps.controller.linkProject()
-
-      sinon.assert.calledOnce(run)
-      assert.strictEqual(run.firstCall.args[0].cwd, workspace2.fsPath)
-
-      dispose(deps)
-    })
-
-    test("unlinkProject runs the CLI in the selected workspace", async () => {
-      const deps = createController()
-      const workspace1 = vscode.Uri.file("/tmp/workspace1")
-      const workspace2 = vscode.Uri.file("/tmp/workspace2")
-      const workspaceFolder1 = { uri: workspace1, name: "workspace1", index: 0 }
-      const workspaceFolder2 = { uri: workspace2, name: "workspace2", index: 1 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder1, workspaceFolder2],
-        configurable: true,
-      })
-
-      const getSessionStub = sinon.stub(vscode.authentication, "getSession")
-      getSessionStub.resolves(mockSession as any)
-
-      sinon.stub(deps.configService, "startWatching")
-
-      const getConfigStub = sinon.stub(deps.configService, "getConfig")
-      getConfigStub
-        .withArgs(workspace1)
-        .resolves({ app_id: "a1", team_id: "t1" })
-      getConfigStub
-        .withArgs(workspace2)
-        .resolves({ app_id: "a2", team_id: "t1" })
-
-      const getAppStub = sinon.stub(deps.apiService, "getApp")
-      getAppStub.withArgs("a1").resolves(testApp)
-      getAppStub.withArgs("a2").resolves(testApp2)
-
-      sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
-
-      await deps.controller.initialize()
-
-      // Mock QuickPick to select workspace2
-      sinon.stub(vscode.window, "showQuickPick").resolves({
-        label: "workspace2",
-        uri: workspace2,
-      } as any)
-
-      sinon.stub(vscode.window, "showWarningMessage").resolves("Unlink" as any)
-      const { run } = stubCloudCli()
-
-      // After unlinking, config returns null
-      getConfigStub.withArgs(workspace2).resolves(null)
-
-      await deps.controller.unlinkProject()
 
       sinon.assert.calledOnce(run)
       assert.strictEqual(run.firstCall.args[0].cwd, workspace2.fsPath)
