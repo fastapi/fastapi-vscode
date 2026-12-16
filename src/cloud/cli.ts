@@ -1,5 +1,6 @@
 import * as vscode from "vscode"
 import { minimumCloudCliVersion as minimum } from "../../package.json"
+import { getCloudCliConfigDir } from "../env"
 import { ui } from "./ui/dialogs"
 
 interface CloudCliCommand {
@@ -8,25 +9,73 @@ interface CloudCliCommand {
   cwd?: string
 }
 
-async function readCliVersionOutput({
-  executable,
-  args,
-  cwd,
-}: CloudCliCommand): Promise<string> {
+function hasCloudCliHost() {
+  return typeof process !== "undefined" && !!process.versions?.node
+}
+
+async function runCloudCli(
+  { executable, args, cwd }: CloudCliCommand,
+  commandArgs: string[],
+  { timeout = 10_000, signal }: { timeout?: number; signal?: AbortSignal } = {},
+) {
   // The browser extension host can't load Node modules.
   const { execFile } = await import("node:child_process")
   const { promisify, stripVTControlCharacters } = await import("node:util")
 
   const { stdout } = await promisify(execFile)(
     executable,
-    [...args, "--version"],
+    [...args, ...commandArgs],
     {
       cwd,
-      timeout: 10_000,
+      env: {
+        ...process.env,
+        FASTAPI_CLOUD_CLI_CONFIG_DIR: await getCloudCliConfigDir(),
+      },
+      signal,
+      timeout,
       windowsHide: true,
     },
   )
   return stripVTControlCharacters(stdout).trim()
+}
+
+function readCliVersionOutput(command: CloudCliCommand) {
+  return runCloudCli(command, ["--version"])
+}
+
+async function runCloudCliJson<T>(
+  command: CloudCliCommand,
+  args: string[],
+  options?: { timeout?: number; signal?: AbortSignal },
+): Promise<{ data?: T }> {
+  try {
+    return JSON.parse(await runCloudCli(command, [...args, "--json"], options))
+  } catch (error) {
+    if (options?.signal?.aborted) throw new vscode.CancellationError()
+    // Subprocess errors can contain credentials. Only use known error codes.
+    let code: string | undefined
+    const stdout = (error as { stdout?: string } | undefined)?.stdout
+    if (typeof stdout === "string") {
+      try {
+        code = JSON.parse(stdout).error?.code
+      } catch {}
+    }
+    switch (code) {
+      case "cancelled":
+        throw new vscode.CancellationError()
+      case "network_error":
+        throw new Error(
+          "Unable to connect to FastAPI Cloud. Please check your network connection and try again.",
+        )
+      case "permission_denied":
+        throw new Error("FastAPI Cloud denied this request.")
+      case "timeout":
+        throw new Error(
+          "The FastAPI Cloud request timed out. Please try again.",
+        )
+    }
+    throw new Error("The FastAPI Cloud CLI command failed. Please try again.")
+  }
 }
 
 async function getSelectedPythonInterpreterPath(
@@ -49,11 +98,7 @@ async function getSelectedPythonInterpreterPath(
 async function checkCloudCliWorkspace(
   root: vscode.Uri | undefined,
 ): Promise<boolean> {
-  if (
-    (root && root.scheme !== "file") ||
-    typeof process === "undefined" ||
-    !process.versions?.node
-  ) {
+  if ((root && root.scheme !== "file") || !hasCloudCliHost()) {
     await ui.showInformationMessage(
       "To use FastAPI Cloud commands, open a local folder in VS Code Desktop or connect to a remote workspace such as Codespaces.",
     )
@@ -97,22 +142,13 @@ async function checkCloudCliInstallation(
   const version = /^FastAPI Cloud CLI version: (\d+\.\d+\.\d+)$/.exec(
     output,
   )?.[1]
-  let reason = "Install or update the FastAPI Cloud tools to continue."
-  if (version) {
-    if (version.localeCompare(minimum, "en", { numeric: true }) >= 0) {
-      return command
-    }
-    reason = `Update the FastAPI Cloud tools to version ${minimum} or newer. Found ${version}.`
+  if (version && version.localeCompare(minimum, "en", { numeric: true }) >= 0) {
+    return command
   }
 
-  const host = vscode.env.remoteName
-    ? "remote workspace host"
-    : "machine running VS Code"
-  const requirement = `"fastapi-cloud-cli>=${minimum}"`
-  if (interpreter) {
-    return `${reason} On the ${host}, use uv add --dev ${requirement} for a uv project and select its environment in VS Code. Otherwise, select a virtual environment and run uv pip install --upgrade ${requirement} with it activated.`
-  }
-  return `${reason} On the ${host}, run uv tool install --upgrade "fastapi[standard]" --with ${requirement}. Make sure fastapi is on PATH.`
+  const action = version ? "Update" : "Install or update"
+  const location = interpreter ? " in the selected Python environment" : ""
+  return `${action} the FastAPI Cloud CLI to ${minimum} or newer${location}.`
 }
 
 /** Pass the target folder, or undefined for sign-in from an empty window. */
@@ -125,6 +161,8 @@ export async function resolveCloudCli(
   const result = await checkCloudCliInstallation(root, readVersionOutput)
   if (typeof result !== "string") return result
 
-  void ui.showInformationMessage(`${result} Then run the command again.`)
+  void ui.showInformationMessage(result)
   return undefined
 }
+
+export const cloudCli = { hasCloudCliHost, resolveCloudCli, runCloudCliJson }

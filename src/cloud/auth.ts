@@ -3,43 +3,76 @@ import {
   type AuthenticationProviderAuthenticationSessionsChangeEvent,
   type AuthenticationSession,
   authentication,
+  CancellationError,
   Disposable,
   EventEmitter,
   type ExtensionContext,
   env,
+  FileSystemError,
   ProgressLocation,
-  type SecretStorage,
-  UIKind,
+  RelativePattern,
   Uri,
   window,
   workspace,
 } from "vscode"
+import { getCloudCliConfigDir } from "../env"
 import { log } from "../utils/logger"
 import { trackCloudSignIn } from "../utils/telemetry"
 import type { ApiService } from "./api"
+import { cloudCli } from "./cli"
 
 export const AUTH_PROVIDER_ID = "fastapi-vscode"
 export const NAME = "FastAPI Cloud"
-const AUTH_POLL_INTERVAL_MS = 3000
+const AUTH_FILE_NAME = "auth.json"
 const SECRET_STORAGE_KEY = "fastapi-cloud-access-token"
 export const SESSION_ID = "fastapi-cloud-session"
 export const ACCOUNT_ID = "fastapi-cloud-account"
 export const REVOKE_FAILED_MESSAGE =
   "Couldn't sign out on FastAPI Cloud, so this login stays valid until it expires."
 
-interface AuthConfig {
-  access_token: string
+async function getCliAuthUri(): Promise<Uri> {
+  return Uri.joinPath(Uri.file(await getCloudCliConfigDir()), AUTH_FILE_NAME)
+}
+
+async function waitForSignIn<T>(
+  verificationUri: string,
+  wait: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (!(await env.openExternal(Uri.parse(verificationUri)))) {
+    throw new Error("Could not open the FastAPI Cloud sign-in page.")
+  }
+
+  return window.withProgress(
+    {
+      location: ProgressLocation.Notification,
+      title: "Signing in to FastAPI Cloud...",
+      cancellable: true,
+    },
+    async (_progress, cancellation) => {
+      if (cancellation.isCancellationRequested) throw new CancellationError()
+      const abort = new AbortController()
+      const listener = cancellation.onCancellationRequested(() => abort.abort())
+      try {
+        return await wait(abort.signal)
+      } catch (error) {
+        if (abort.signal.aborted) throw new CancellationError()
+        throw error
+      } finally {
+        listener.dispose()
+      }
+    },
+  )
 }
 
 export class CloudAuthenticationProvider
   implements AuthenticationProvider, Disposable
 {
-  private lastAuthState = false
+  private lastSession?: AuthenticationSession
   private cachedLabel: { token: string; label: string } | null = null
   // Treat all tokens as opaque; only FastAPI Cloud can reject them.
   private rejectedTokens = new Set<string>()
 
-  private pollingInterval?: ReturnType<typeof setInterval>
+  private authWatcher?: Disposable
 
   private _onDidChangeSessions =
     new EventEmitter<AuthenticationProviderAuthenticationSessionsChangeEvent>()
@@ -48,6 +81,7 @@ export class CloudAuthenticationProvider
   constructor(
     private readonly context: ExtensionContext,
     private readonly apiService: ApiService,
+    private readonly getWorkspaceRoot: () => Uri | null,
   ) {
     this._disposable = Disposable.from(
       authentication.registerAuthenticationProvider(
@@ -59,53 +93,54 @@ export class CloudAuthenticationProvider
         },
       ),
       apiService.onDidRejectToken((token) => this.rejectToken(token)),
+      this._onDidChangeSessions,
     )
   }
 
   async startWatching() {
-    // Poll for auth changes since we can't use fs.watch in browser
-    // and VS Code's file watcher doesn't work for files outside workspace
-    this.lastAuthState = await this.hasToken()
-    this.pollingInterval = setInterval(
-      () => this.checkAndFireAuthState(),
-      AUTH_POLL_INTERVAL_MS,
-    )
+    const token = await this.getCurrentToken()
+    if (token && !this.lastSession) this.lastSession = this.toSession(token)
+    const refresh = () =>
+      this.checkAndFireAuthState().catch(() =>
+        log("Could not refresh the FastAPI Cloud session."),
+      )
+
+    if (cloudCli.hasCloudCliHost()) {
+      const dir = await getCloudCliConfigDir().catch(() => undefined)
+      if (!dir) return
+      const watcher = workspace.createFileSystemWatcher(
+        new RelativePattern(Uri.file(dir), AUTH_FILE_NAME),
+      )
+      this.authWatcher = Disposable.from(
+        watcher,
+        watcher.onDidCreate(refresh),
+        watcher.onDidChange(refresh),
+        watcher.onDidDelete(refresh),
+      )
+    } else {
+      this.authWatcher = this.context.secrets.onDidChange(({ key }) => {
+        if (key === SECRET_STORAGE_KEY) void refresh()
+      })
+    }
+
+    // Catch a credential change between the initial read and listener registration.
+    await refresh()
   }
 
   private async checkAndFireAuthState() {
-    const loggedIn = await this.hasToken()
-    if (loggedIn !== this.lastAuthState) {
-      if (loggedIn && !this.lastAuthState) {
-        trackCloudSignIn()
+    const token = await this.getCurrentToken()
+    if (token === this.lastSession?.accessToken) return
+    if (!token) {
+      if (!(await this.getCurrentToken()) && this.lastSession) {
+        this.fireSignOut(this.toSession(this.lastSession.accessToken))
       }
-      this.lastAuthState = loggedIn
-      this._onDidChangeSessions.fire({ added: [], removed: [], changed: [] })
-    }
-  }
-
-  private getAuthUri(): Uri | null {
-    // In browser (vscode.dev), we can't access local filesystem auth
-    if (env.uiKind === UIKind.Web) {
-      return null
+      return
     }
 
-    const home = process.env.HOME || process.env.USERPROFILE
-    if (!home) return null
-
-    const platform = process.platform
-    let authPath: string
-
-    if (platform === "darwin") {
-      authPath = `${home}/Library/Application Support/fastapi-cli/auth.json`
-    } else if (platform === "win32") {
-      const appData = process.env.APPDATA || `${home}/AppData/Roaming`
-      authPath = `${appData}/fastapi-cli/auth.json`
-    } else {
-      const xdgData = process.env.XDG_DATA_HOME || `${home}/.local/share`
-      authPath = `${xdgData}/fastapi-cli/auth.json`
+    const [session] = await this.getSessions()
+    if (session && session.accessToken === (await this.getCurrentToken())) {
+      this.fireSignIn(session)
     }
-
-    return Uri.file(authPath)
   }
 
   get onDidChangeSessions() {
@@ -113,25 +148,22 @@ export class CloudAuthenticationProvider
   }
 
   private async getToken(): Promise<string | undefined> {
-    if (env.uiKind === UIKind.Web) {
+    if (!cloudCli.hasCloudCliHost()) {
       return this.context.secrets.get(SECRET_STORAGE_KEY)
     }
-    const authUri = this.getAuthUri()
-    if (!authUri) return undefined
-    const content = await workspace.fs.readFile(authUri)
-    const authConfig: AuthConfig = JSON.parse(
-      Buffer.from(content).toString("utf8"),
-    )
-    return authConfig.access_token
+    const content = await workspace.fs.readFile(await getCliAuthUri())
+    const config = JSON.parse(Buffer.from(content).toString("utf8")) as {
+      access_token?: unknown
+    } | null
+    return typeof config?.access_token === "string"
+      ? config.access_token
+      : undefined
   }
 
   public async getSessions(): Promise<AuthenticationSession[]> {
     try {
-      const token = await this.getToken()
-
-      if (!token || this.rejectedTokens.has(token)) {
-        return []
-      }
+      const token = await this.getCurrentToken()
+      if (!token) return []
 
       if (this.cachedLabel?.token !== token) {
         const info = await this.apiService.getUser(token)
@@ -159,12 +191,12 @@ export class CloudAuthenticationProvider
     }
   }
 
-  private async hasToken(): Promise<boolean> {
+  private async getCurrentToken(): Promise<string | undefined> {
     try {
       const token = await this.getToken()
-      return !!token && !this.rejectedTokens.has(token)
+      return token && !this.rejectedTokens.has(token) ? token : undefined
     } catch {
-      return false
+      return undefined
     }
   }
 
@@ -177,9 +209,26 @@ export class CloudAuthenticationProvider
       return
     }
     // VS Code's Accounts menu only drops accounts listed in `removed`.
-    const session = this.toSession(token)
+    this.fireSignOut(this.toSession(token))
+  }
+
+  private fireSignIn(session: AuthenticationSession): void {
+    const previous = this.lastSession
+    if (previous?.accessToken === session.accessToken) return
+    const sameAccount = previous?.account.label === session.account.label
+    this.lastSession = session
+    if (!previous) trackCloudSignIn()
+    // Accounts groups entries by label, so replacing a label must remove the old entry.
+    this._onDidChangeSessions.fire({
+      added: sameAccount ? [] : [session],
+      removed: previous && !sameAccount ? [previous] : [],
+      changed: sameAccount ? [session] : [],
+    })
+  }
+
+  private fireSignOut(session: AuthenticationSession): void {
     this.cachedLabel = null
-    this.lastAuthState = false
+    this.lastSession = undefined
     this._onDidChangeSessions.fire({
       added: [],
       removed: [session],
@@ -187,30 +236,49 @@ export class CloudAuthenticationProvider
     })
   }
 
-  async saveToken(token: string): Promise<void> {
-    if (env.uiKind === UIKind.Web) {
-      // In browser, use SecretStorage
-      const secretStorage: SecretStorage = this.context.secrets
-      await secretStorage.store(SECRET_STORAGE_KEY, token)
-      return
-    }
-
-    const authUri = this.getAuthUri()
-    if (!authUri) return
-    // Otherwise, save to filesystem so that we can share with fastapi-cloud-cli
-    const parentUri = Uri.joinPath(authUri, "..")
-    await workspace.fs.createDirectory(parentUri)
-    await workspace.fs.writeFile(
-      authUri,
-      Buffer.from(JSON.stringify({ access_token: token }), "utf8"),
+  private async signInWithCli(): Promise<void> {
+    const command = await cloudCli.resolveCloudCli(
+      this.getWorkspaceRoot() ?? undefined,
     )
+    if (!command) throw new CancellationError()
+
+    const { data } = await cloudCli.runCloudCliJson<{
+      device_code: string
+      verification_uri_complete: string
+      interval: number
+    }>(command, ["auth", "login"])
+    if (
+      typeof data?.device_code !== "string" ||
+      !data.device_code ||
+      !Number.isInteger(data.interval) ||
+      typeof data.verification_uri_complete !== "string" ||
+      !/^https?:\/\//i.test(data.verification_uri_complete)
+    )
+      throw new Error("Could not start FastAPI Cloud sign-in.")
+
+    // The CLI waits up to five minutes and writes the login to auth.json.
+    const result = await waitForSignIn(
+      data.verification_uri_complete,
+      (signal) =>
+        cloudCli.runCloudCliJson<{ authenticated: boolean }>(
+          command,
+          [
+            "auth",
+            "wait",
+            "--device-code",
+            data.device_code,
+            "--interval",
+            String(Math.max(5, data.interval)),
+          ],
+          { signal, timeout: 330_000 },
+        ),
+    )
+    if (result.data?.authenticated !== true) {
+      throw new Error("Unable to sign in to FastAPI Cloud. Please try again.")
+    }
   }
 
-  public async createSession(): Promise<AuthenticationSession> {
-    // Return existing session if already logged in (e.g. via CLI)
-    const [existingSession] = await this.getSessions()
-    if (existingSession) return existingSession
-
+  private async signInInBrowser(): Promise<void> {
     let deviceCodeResponse: Awaited<ReturnType<ApiService["requestDeviceCode"]>>
     try {
       deviceCodeResponse =
@@ -230,30 +298,25 @@ export class CloudAuthenticationProvider
     const verificationUri =
       deviceCodeResponse.verification_uri_complete ||
       `${deviceCodeResponse.verification_uri}?user_code=${deviceCodeResponse.user_code}`
-    env.openExternal(Uri.parse(verificationUri))
-
     const intervalMs = (deviceCodeResponse.interval ?? 5) * 1000
-
-    const token = await window.withProgress(
-      {
-        location: ProgressLocation.Notification,
-        title: "Signing in to FastAPI Cloud...",
-        cancellable: true,
-      },
-      async (_progress, cancellationToken) => {
-        const abortController = new AbortController()
-        cancellationToken.onCancellationRequested(() => abortController.abort())
-
-        return await this.apiService.pollDeviceToken(
-          AUTH_PROVIDER_ID,
-          deviceCodeResponse.device_code,
-          intervalMs,
-          abortController.signal,
-        )
-      },
+    const token = await waitForSignIn(verificationUri, (signal) =>
+      this.apiService.pollDeviceToken(
+        AUTH_PROVIDER_ID,
+        deviceCodeResponse.device_code,
+        intervalMs,
+        signal,
+      ),
     )
 
-    await this.saveToken(token)
+    await this.context.secrets.store(SECRET_STORAGE_KEY, token)
+  }
+
+  public async createSession(): Promise<AuthenticationSession> {
+    const [existingSession] = await this.getSessions()
+    if (existingSession) return existingSession
+
+    if (cloudCli.hasCloudCliHost()) await this.signInWithCli()
+    else await this.signInInBrowser()
 
     const [session] = await this.getSessions()
     if (!session) {
@@ -264,61 +327,49 @@ export class CloudAuthenticationProvider
       `Signed in to FastAPI Cloud as ${session.account.label}`,
     )
 
-    this._onDidChangeSessions.fire({
-      added: [session],
-      removed: [],
-      changed: [],
-    })
+    this.fireSignIn(session)
     return session
   }
 
   public async removeSession(sessionId: string): Promise<void> {
-    const authUri = this.getAuthUri()
-
-    const sessions = await this.getSessions()
-    const session = sessions.find((s) => s.id === sessionId)
-    try {
-      // In browsers envs like vscode.dev, we use SecretStorage instead of filesystem
-      if (env.uiKind === UIKind.Web) {
-        const secretStorage: SecretStorage = this.context.secrets
-        await secretStorage.delete(SECRET_STORAGE_KEY)
-        // Otherwise, we need to delete the auth file from filesystem if it exists
-      } else if (authUri) {
-        await workspace.fs.delete(authUri)
+    if (sessionId !== SESSION_ID) return
+    const token = await this.getToken().catch(() => undefined)
+    if (!token) return
+    const session = this.toSession(token)
+    const previousToken = this.lastSession?.accessToken
+    if (cloudCli.hasCloudCliHost()) {
+      try {
+        await workspace.fs.delete(await getCliAuthUri())
+      } catch (error) {
+        if (
+          !(error instanceof FileSystemError && error.code === "FileNotFound")
+        ) {
+          throw error
+        }
       }
-
-      if (session) {
-        this._onDidChangeSessions.fire({
-          added: [],
-          removed: [session],
-          changed: [],
-        })
-      }
-    } catch {
-      /* file doesn't exist */
+    } else {
+      await this.context.secrets.delete(SECRET_STORAGE_KEY)
     }
 
-    if (session) {
-      // Revoke the token on a best-effort basis, after signing out here: signing
-      // out must still work when FastAPI Cloud can't be reached.
-      try {
-        await this.apiService.logout(session.accessToken)
-      } catch (error) {
-        log(`Could not revoke the token: ${error}`)
-        window.showWarningMessage(REVOKE_FAILED_MESSAGE)
-      }
+    if (this.lastSession?.accessToken === previousToken) {
+      this.fireSignOut(session)
+    }
+
+    try {
+      await this.apiService.logout(token)
+    } catch (error) {
+      log(`Could not revoke the token: ${error}`)
+      void window.showWarningMessage(REVOKE_FAILED_MESSAGE)
     }
   }
 
   async signOut(): Promise<void> {
     await this.removeSession(SESSION_ID)
-    this.cachedLabel = null
   }
 
   public async dispose() {
-    if (this.pollingInterval) {
-      clearInterval(this.pollingInterval)
-    }
+    this.authWatcher?.dispose()
+    this.authWatcher = undefined
     this._disposable.dispose()
   }
 }

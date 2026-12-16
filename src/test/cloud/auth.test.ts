@@ -8,6 +8,7 @@ import {
   REVOKE_FAILED_MESSAGE,
   SESSION_ID,
 } from "../../cloud/auth"
+import { cloudCli } from "../../cloud/cli"
 import { mockResponse, stubFs } from "../testUtils"
 
 const SESSION_TOKEN = "fcs_test_token"
@@ -23,10 +24,6 @@ function createJwtToken(payload: Record<string, unknown>): string {
   )
   const signature = Buffer.from("signature").toString("base64url")
   return `${headerEncoded}.${payloadEncoded}.${signature}`
-}
-
-function validToken(): string {
-  return SESSION_TOKEN
 }
 
 function authFile(token: string): Buffer {
@@ -69,16 +66,30 @@ suite("cloud/auth", () => {
     function createProvider() {
       const context = createMockContext()
       const apiService = new ApiService()
-      const provider = new CloudAuthenticationProvider(context, apiService)
-      return { provider, context, apiService }
+      const root = vscode.Uri.file("/test-workspace")
+      const command = {
+        executable: "fastapi",
+        args: ["cloud"],
+        cwd: root.fsPath,
+      }
+      const cli = {
+        hasCloudCliHost: sinon.stub(cloudCli, "hasCloudCliHost").returns(true),
+        resolveCloudCli: sinon
+          .stub(cloudCli, "resolveCloudCli")
+          .resolves(command),
+        runCloudCliJson: sinon.stub(cloudCli, "runCloudCliJson"),
+      }
+      const provider = new CloudAuthenticationProvider(
+        context,
+        apiService,
+        () => root,
+      )
+      return { provider, context, apiService, cli, root, command }
     }
 
     suite("getSessions", () => {
       test("returns session when valid token exists on filesystem", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
 
         const fetchStub = sinon
           .stub(globalThis, "fetch")
@@ -90,7 +101,7 @@ suite("cloud/auth", () => {
         const sessions = await provider.getSessions()
 
         assert.strictEqual(sessions.length, 1)
-        assert.strictEqual(sessions[0].accessToken, token)
+        assert.strictEqual(sessions[0].accessToken, SESSION_TOKEN)
         assert.strictEqual(sessions[0].account.label, "test@example.com")
         assert.ok(fetchStub.calledOnce)
 
@@ -139,7 +150,6 @@ suite("cloud/auth", () => {
         assert.strictEqual(event.removed[0].account.id, ACCOUNT_ID)
         assert.ok(fsStub.fake.delete.notCalled)
         assert.deepStrictEqual(await provider.getSessions(), [])
-        assert.ok(!(await (provider as any).hasToken()))
 
         await provider.dispose()
       })
@@ -179,28 +189,25 @@ suite("cloud/auth", () => {
         await apiService.getUser("fcs_old")
 
         assert.deepStrictEqual(await provider.getSessions(), [])
-        assert.ok(!(await (provider as any).hasToken()))
         assert.ok(fsStub.fake.delete.notCalled)
 
         await provider.dispose()
       })
 
-      test("returns empty when file does not exist", async () => {
-        fsStub.fake.readFile.rejects(new Error("File not found"))
-
+      test("returns no sessions when the credentials are missing or invalid", async () => {
         const { provider } = createProvider()
-        const sessions = await provider.getSessions()
+        const fetch = sinon.stub(globalThis, "fetch")
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        assert.deepStrictEqual(await provider.getSessions(), [])
 
-        assert.strictEqual(sessions.length, 0)
-
+        fsStub.fake.readFile.resolves(Buffer.from('{"access_token":123}'))
+        assert.deepStrictEqual(await provider.getSessions(), [])
+        sinon.assert.notCalled(fetch)
         await provider.dispose()
       })
 
       test("uses cached label on subsequent calls", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
 
         const fetchStub = sinon
           .stub(globalThis, "fetch")
@@ -245,10 +252,7 @@ suite("cloud/auth", () => {
       })
 
       test("falls back to default label when getUser fails", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
 
         sinon.stub(globalThis, "fetch").rejects(new Error("network error"))
 
@@ -260,466 +264,385 @@ suite("cloud/auth", () => {
 
         await provider.dispose()
       })
-
-      test("falls back to default label when getUser returns non-ok", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
-
-        sinon.stub(globalThis, "fetch").resolves(mockResponse({}, false, 500))
-
-        const { provider } = createProvider()
-        const sessions = await provider.getSessions()
-
-        assert.strictEqual(sessions.length, 1)
-        assert.strictEqual(sessions[0].account.label, "FastAPI Cloud")
-
-        await provider.dispose()
-      })
-    })
-
-    suite("saveToken", () => {
-      test("saves token to filesystem", async () => {
-        fsStub.fake.createDirectory.resolves()
-        fsStub.fake.writeFile.resolves()
-
-        const { provider } = createProvider()
-        await provider.saveToken("my-token")
-
-        assert.ok(fsStub.fake.createDirectory.calledOnce)
-        assert.ok(fsStub.fake.writeFile.calledOnce)
-
-        const written = fsStub.fake.writeFile.firstCall.args[1]
-        const parsed = JSON.parse(Buffer.from(written).toString())
-        assert.strictEqual(parsed.access_token, "my-token")
-
-        await provider.dispose()
-      })
     })
 
     suite("removeSession", () => {
-      test("deletes auth file and fires event", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
-        sinon
-          .stub(globalThis, "fetch")
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
-        fsStub.fake.delete.resolves()
-
-        const { provider } = createProvider()
-        const fired = sinon.stub()
-        provider.onDidChangeSessions(fired)
-
-        await provider.removeSession(SESSION_ID)
-
-        assert.ok(fsStub.fake.delete.calledOnce)
-        const removeEvent = fired.args.find(
-          (args: any[]) => args[0].removed.length > 0,
-        )
-        assert.ok(
-          removeEvent,
-          "should fire onDidChangeSessions with removed session",
-        )
-        assert.strictEqual(removeEvent[0].removed[0].id, SESSION_ID)
-
-        await provider.dispose()
-      })
-
-      test("revokes the token after signing out locally", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(authFile(token))
-        sinon
-          .stub(globalThis, "fetch")
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
-        fsStub.fake.delete.resolves()
-        const warning = sinon.stub(vscode.window, "showWarningMessage")
-
-        const { provider, apiService } = createProvider()
+      test("clears shared credentials and revokes the token without invoking the CLI", async () => {
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
+        fsStub.fake.delete.callsFake(async () => {
+          fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        })
+        const { provider, cli, apiService } = createProvider()
         const logout = sinon.stub(apiService, "logout").resolves()
-        const fired = sinon.stub()
-        provider.onDidChangeSessions(fired)
-
-        await provider.removeSession(SESSION_ID)
-
-        assert.ok(logout.calledOnceWith(token))
-        assert.ok(fsStub.fake.delete.calledBefore(logout))
-        assert.ok(fired.calledBefore(logout))
-        assert.ok(warning.notCalled)
-
-        await provider.dispose()
-      })
-
-      test("warns when the token is not revoked, and still signs out", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(authFile(token))
-        sinon
-          .stub(globalThis, "fetch")
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
-        fsStub.fake.delete.resolves()
-        const warning = sinon.stub(vscode.window, "showWarningMessage")
-
-        const { provider, apiService } = createProvider()
-        sinon.stub(apiService, "logout").rejects(new TypeError("fetch failed"))
-        const fired = sinon.stub()
-        provider.onDidChangeSessions(fired)
-
-        await provider.removeSession(SESSION_ID)
-
-        assert.ok(fsStub.fake.delete.calledOnce)
-        assert.ok(
-          fired.args.some((args: any[]) => args[0].removed.length > 0),
-          "should fire onDidChangeSessions with removed session",
-        )
-        assert.ok(warning.calledOnceWith(REVOKE_FAILED_MESSAGE))
-
-        await provider.dispose()
-      })
-
-      test("doesn't call FastAPI Cloud without a session", async () => {
-        fsStub.fake.readFile.rejects(new Error("File not found"))
-        fsStub.fake.delete.rejects(new Error("File not found"))
-        const warning = sinon.stub(vscode.window, "showWarningMessage")
-
-        const { provider, apiService } = createProvider()
-        const logout = sinon.stub(apiService, "logout").resolves()
-
-        await provider.removeSession(SESSION_ID)
-
-        assert.ok(logout.notCalled)
-        assert.ok(warning.notCalled)
-
-        await provider.dispose()
-      })
-    })
-
-    suite("signOut", () => {
-      test("clears cached label and removes sessions", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
-        const fetchStub = sinon
-          .stub(globalThis, "fetch")
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
-        fsStub.fake.delete.resolves()
-
-        const { provider } = createProvider()
-
-        // First call fetches and caches the label
-        await provider.getSessions()
-
-        // Verify label is cached
-        const sessions = await provider.getSessions()
-        assert.strictEqual(sessions[0].account.label, "test@example.com")
+        const changed = sinon.spy()
+        provider.onDidChangeSessions(changed)
 
         await provider.signOut()
-        assert.ok(fsStub.fake.delete.calledOnce)
 
-        // After signOut, cache is cleared so next getSessions should re-fetch
-        const countAfterSignOut = fetchStub.callCount
-        await provider.getSessions()
-        assert.ok(
-          fetchStub.callCount > countAfterSignOut,
-          "should re-fetch user info after cache was cleared by signOut",
+        const [readUri] = fsStub.fake.readFile.firstCall.args
+        sinon.assert.calledOnceWithExactly(fsStub.fake.delete, readUri)
+        sinon.assert.calledOnceWithExactly(logout, SESSION_TOKEN)
+        sinon.assert.callOrder(fsStub.fake.delete, logout)
+        sinon.assert.notCalled(cli.resolveCloudCli)
+        sinon.assert.notCalled(cli.runCloudCliJson)
+        assert.strictEqual(changed.firstCall.args[0].removed[0].id, SESSION_ID)
+        assert.deepStrictEqual(await provider.getSessions(), [])
+        await provider.dispose()
+      })
+
+      test("clears a browser session even if token revocation fails", async () => {
+        const { provider, context, apiService, cli } = createProvider()
+        cli.hasCloudCliHost.returns(false)
+        await context.secrets.store("fastapi-cloud-access-token", SESSION_TOKEN)
+        const logout = sinon
+          .stub(apiService, "logout")
+          .rejects(new Error("offline"))
+        const warning = sinon.stub(vscode.window, "showWarningMessage")
+
+        await provider.signOut()
+
+        assert.strictEqual(
+          await context.secrets.get("fastapi-cloud-access-token"),
+          undefined,
         )
+        sinon.assert.calledOnceWithExactly(logout, SESSION_TOKEN)
+        assert.deepStrictEqual(warning.args, [[REVOKE_FAILED_MESSAGE]])
+        sinon.assert.notCalled(cli.runCloudCliJson)
+        await provider.dispose()
+      })
 
+      test("skips token revocation when already signed out", async () => {
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        const { provider, cli, apiService } = createProvider()
+        const logout = sinon.stub(apiService, "logout")
+
+        await provider.signOut()
+
+        sinon.assert.notCalled(fsStub.fake.delete)
+        sinon.assert.notCalled(logout)
+        sinon.assert.notCalled(cli.resolveCloudCli)
         await provider.dispose()
       })
     })
 
     suite("createSession", () => {
-      test("returns existing session when already logged in", async () => {
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
+      const authorization = {
+        device_code: "device-code",
+        verification_uri_complete:
+          "https://auth.example.com/device?user_code=USER-CODE",
+        interval: 5,
+      }
+
+      function stubProgress(
+        token: vscode.CancellationToken = {
+          isCancellationRequested: false,
+          onCancellationRequested: sinon.stub().returns({ dispose() {} }),
+        },
+      ) {
+        return sinon
+          .stub(vscode.window, "withProgress")
+          .callsFake(async (_options, task) =>
+            task({ report: sinon.stub() }, token),
+          )
+      }
+
+      test("returns an existing CLI session without launching the CLI", async () => {
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
         sinon
           .stub(globalThis, "fetch")
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
+          .resolves(mockResponse({ email: "test@example.com" }))
+        const { provider, cli } = createProvider()
 
-        const { provider } = createProvider()
         const session = await provider.createSession()
 
-        assert.strictEqual(session.accessToken, token)
+        assert.strictEqual(session.accessToken, SESSION_TOKEN)
         assert.strictEqual(session.account.label, "test@example.com")
-
+        sinon.assert.notCalled(cli.resolveCloudCli)
         await provider.dispose()
       })
 
-      test("performs device code flow when the stored token is rejected", async () => {
+      test("opens the CLI authorization URL and uses the session saved by the CLI", async () => {
         fsStub.fake.readFile.resolves(authFile("fcs_old"))
-
-        const token = SESSION_TOKEN
         const fetchStub = sinon.stub(globalThis, "fetch")
         fetchStub.onFirstCall().resolves(mockResponse({}, false, 401))
-        // requestDeviceCode call
-        fetchStub.onSecondCall().resolves(
-          mockResponse({
-            device_code: "dev123",
-            user_code: "USER-CODE",
-            verification_uri: "https://auth.example.com/device",
-            verification_uri_complete:
-              "https://auth.example.com/device?code=USER-CODE",
-            interval: 1,
-          }),
-        )
-        // pollDeviceToken call
-        fetchStub.onThirdCall().resolves(mockResponse({ access_token: token }))
-        // getUser call (after saveToken, getSessions is called)
-        fetchStub
-          .onCall(3)
-          .resolves(
-            mockResponse({ email: "new@example.com", full_name: "New" }),
-          )
-
-        const openStub = sinon.stub(vscode.env, "openExternal")
-        sinon
-          .stub(vscode.window, "withProgress")
-          .callsFake(async (_opts, task) => {
-            const cancellationToken = {
-              isCancellationRequested: false,
-              onCancellationRequested: sinon.stub(),
-            }
-            return task({ report: sinon.stub() }, cancellationToken as any)
-          })
-
-        // saveToken stubs
-        fsStub.fake.createDirectory.resolves()
-        fsStub.fake.writeFile.callsFake(async () => {
-          // After saveToken writes, getSessions should find the token
-          fsStub.fake.readFile.resolves(authFile(token))
+        fetchStub.resolves(mockResponse({ email: "new@example.com" }))
+        const { provider, cli, root, command } = createProvider()
+        cli.runCloudCliJson.onFirstCall().resolves({ data: authorization })
+        cli.runCloudCliJson.onSecondCall().callsFake(async () => {
+          fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
+          return { data: { authenticated: true } }
         })
+        const open = sinon.stub(vscode.env, "openExternal").resolves(true)
+        const info = sinon.stub(vscode.window, "showInformationMessage")
+        const progress = stubProgress()
+        const changed = sinon.spy()
+        provider.onDidChangeSessions(changed)
 
-        const { provider } = createProvider()
         const session = await provider.createSession()
 
-        assert.ok(openStub.calledOnce)
-        assert.ok(fsStub.fake.writeFile.calledOnce)
-        assert.strictEqual(session.accessToken, token)
-
+        sinon.assert.calledOnceWithExactly(cli.resolveCloudCli, root)
+        sinon.assert.calledWithExactly(cli.runCloudCliJson.firstCall, command, [
+          "auth",
+          "login",
+        ])
+        sinon.assert.calledWithExactly(
+          cli.runCloudCliJson.secondCall,
+          command,
+          ["auth", "wait", "--device-code", "device-code", "--interval", "5"],
+          sinon.match({ signal: sinon.match.instanceOf(AbortSignal) }),
+        )
+        assert.strictEqual(
+          open.firstCall.args[0].toString(true),
+          authorization.verification_uri_complete,
+        )
+        assert.strictEqual(progress.firstCall.args[0].cancellable, true)
+        assert.strictEqual(session.accessToken, SESSION_TOKEN)
+        assert.deepStrictEqual(info.args, [
+          ["Signed in to FastAPI Cloud as new@example.com"],
+        ])
+        assert.ok(changed.args.some(([event]) => event.added[0] === session))
+        sinon.assert.notCalled(fsStub.fake.writeFile)
         await provider.dispose()
       })
 
-      test("shows notification after device code sign-in", async () => {
-        fsStub.fake.readFile.rejects(new Error("File not found"))
+      test("stops when CLI discovery has already shown setup instructions", async () => {
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        const { provider, cli } = createProvider()
+        cli.resolveCloudCli.resolves(undefined)
 
-        const token = validToken()
-        const fetchStub = sinon.stub(globalThis, "fetch")
-        fetchStub.onFirstCall().resolves(
-          mockResponse({
-            device_code: "dev123",
-            user_code: "USER-CODE",
-            verification_uri: "https://auth.example.com/device",
-            verification_uri_complete:
-              "https://auth.example.com/device?code=USER-CODE",
-            interval: 1,
-          }),
+        await assert.rejects(
+          () => provider.createSession(),
+          vscode.CancellationError,
         )
-        fetchStub.onSecondCall().resolves(mockResponse({ access_token: token }))
-        fetchStub
-          .onThirdCall()
-          .resolves(
-            mockResponse({ email: "new@example.com", full_name: "New" }),
-          )
 
-        sinon.stub(vscode.env, "openExternal")
-        sinon
-          .stub(vscode.window, "withProgress")
-          .callsFake(async (_opts, task) => {
-            const cancellationToken = {
-              isCancellationRequested: false,
-              onCancellationRequested: sinon.stub(),
-            }
-            return task({ report: sinon.stub() }, cancellationToken as any)
+        sinon.assert.notCalled(cli.runCloudCliJson)
+        await provider.dispose()
+      })
+
+      test("stops before polling when the approval page cannot open", async () => {
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        const { provider, cli } = createProvider()
+        cli.runCloudCliJson.resolves({ data: authorization })
+        sinon.stub(vscode.env, "openExternal").resolves(false)
+
+        await assert.rejects(
+          () => provider.createSession(),
+          /Could not open the FastAPI Cloud sign-in page/,
+        )
+        sinon.assert.calledOnce(cli.runCloudCliJson)
+        await provider.dispose()
+      })
+
+      test("cancels the CLI wait when the sign-in progress is cancelled", async () => {
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        const { provider, cli } = createProvider()
+        const cancellation = new vscode.CancellationTokenSource()
+        stubProgress(cancellation.token)
+        sinon.stub(vscode.env, "openExternal").resolves(true)
+        cli.runCloudCliJson.onFirstCall().resolves({ data: authorization })
+        cli.runCloudCliJson
+          .onSecondCall()
+          .callsFake(async (_command, _args, options) => {
+            cancellation.cancel()
+            assert.ok(options?.signal?.aborted)
+            throw new vscode.CancellationError()
           })
-        const infoStub = sinon.stub(vscode.window, "showInformationMessage")
 
-        fsStub.fake.createDirectory.resolves()
-        fsStub.fake.writeFile.callsFake(async () => {
-          fsStub.fake.readFile.resolves(authFile(token))
-        })
-
-        const { provider } = createProvider()
-        await provider.createSession()
-
-        assert.ok(
-          infoStub.calledWith("Signed in to FastAPI Cloud as new@example.com"),
+        await assert.rejects(
+          () => provider.createSession(),
+          vscode.CancellationError,
         )
 
+        cancellation.dispose()
         await provider.dispose()
       })
 
-      test("reports a sign-in failure when no session can be created", async () => {
-        const { provider, apiService } = createProvider()
-        sinon.stub(provider, "getSessions").resolves([])
+      test("signs in with SecretStorage in a browser-only host", async () => {
+        const { provider, context, apiService, cli } = createProvider()
+        cli.hasCloudCliHost.returns(false)
         sinon.stub(apiService, "requestDeviceCode").resolves({
-          device_code: "dev123",
+          device_code: authorization.device_code,
           user_code: "USER-CODE",
           verification_uri: "https://auth.example.com/device",
         })
-        sinon.stub(vscode.env, "openExternal")
-        sinon.stub(vscode.window, "withProgress").resolves(SESSION_TOKEN)
-        sinon.stub(provider, "saveToken").resolves()
-        const infoStub = sinon.stub(vscode.window, "showInformationMessage")
-
-        await assert.rejects(() => provider.createSession(), {
-          message: "Unable to sign in to FastAPI Cloud. Please try again.",
-        })
-        assert.ok(infoStub.notCalled)
-
-        await provider.dispose()
-      })
-
-      test("wraps network error with friendly message", async () => {
-        fsStub.fake.readFile.rejects(new Error("File not found"))
-
+        sinon.stub(apiService, "pollDeviceToken").resolves(SESSION_TOKEN)
         sinon
-          .stub(globalThis, "fetch")
-          .rejects(new TypeError("Failed to fetch"))
+          .stub(apiService, "getUser")
+          .resolves({ email: "web@example.com", full_name: "Web" })
+        const open = sinon.stub(vscode.env, "openExternal").resolves(true)
+        sinon.stub(vscode.window, "showInformationMessage")
+        stubProgress()
 
-        const { provider } = createProvider()
+        const session = await provider.createSession()
 
-        await assert.rejects(() => provider.createSession(), {
-          message:
-            "Unable to connect to FastAPI Cloud. Please check your network connection and try again.",
-        })
-
-        await provider.dispose()
-      })
-
-      test("rethrows non-network errors", async () => {
-        fsStub.fake.readFile.rejects(new Error("File not found"))
-
-        sinon.stub(globalThis, "fetch").rejects(new Error("Some other error"))
-
-        const { provider } = createProvider()
-
-        await assert.rejects(() => provider.createSession(), {
-          message: "Some other error",
-        })
-
-        await provider.dispose()
-      })
-
-      test("uses verification_uri with user_code when no complete URI", async () => {
-        fsStub.fake.readFile.rejects(new Error("File not found"))
-
-        const token = validToken()
-        const fetchStub = sinon.stub(globalThis, "fetch")
-        fetchStub.onFirstCall().resolves(
-          mockResponse({
-            device_code: "dev123",
-            user_code: "ABCD-1234",
-            verification_uri: "https://auth.example.com/device",
-            // no verification_uri_complete
-            interval: 1,
-          }),
+        assert.strictEqual(session.accessToken, SESSION_TOKEN)
+        assert.strictEqual(
+          await context.secrets.get("fastapi-cloud-access-token"),
+          SESSION_TOKEN,
         )
-        fetchStub.onSecondCall().resolves(mockResponse({ access_token: token }))
-        fetchStub
-          .onThirdCall()
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
-
-        const openStub = sinon.stub(vscode.env, "openExternal")
-        sinon
-          .stub(vscode.window, "withProgress")
-          .callsFake(async (_opts, task) => {
-            const cancellationToken = {
-              isCancellationRequested: false,
-              onCancellationRequested: sinon.stub(),
-            }
-            return task({ report: sinon.stub() }, cancellationToken as any)
-          })
-
-        fsStub.fake.createDirectory.resolves()
-        fsStub.fake.writeFile.callsFake(async () => {
-          fsStub.fake.readFile.resolves(authFile(token))
-        })
-
-        const { provider } = createProvider()
-        await provider.createSession()
-
-        // Should use verification_uri?user_code= format
-        const openedUri = openStub.firstCall.args[0].toString()
-        assert.ok(
-          openedUri.includes("ABCD-1234"),
-          `Expected URI to contain user_code, got: ${openedUri}`,
+        assert.strictEqual(
+          open.firstCall.args[0].toString(true),
+          "https://auth.example.com/device?user_code=USER-CODE",
         )
-
+        sinon.assert.notCalled(cli.resolveCloudCli)
         await provider.dispose()
       })
     })
 
-    suite("checkAndFireAuthState", () => {
-      test("fires event when auth state changes", async () => {
-        // Start not logged in
-        fsStub.fake.readFile.rejects(new Error("File not found"))
+    suite("watching credentials", () => {
+      function stubAuthWatcher() {
+        const watcher = {
+          ignoreCreateEvents: false,
+          ignoreChangeEvents: false,
+          ignoreDeleteEvents: false,
+          onDidCreate: sinon.stub().returns({ dispose: sinon.stub() }),
+          onDidChange: sinon.stub().returns({ dispose: sinon.stub() }),
+          onDidDelete: sinon.stub().returns({ dispose: sinon.stub() }),
+          dispose: sinon.stub(),
+        }
+        const create = sinon
+          .stub(vscode.workspace, "createFileSystemWatcher")
+          .returns(watcher)
+        return { watcher, create }
+      }
 
-        const { provider } = createProvider()
-        const fired = sinon.stub()
-        provider.onDidChangeSessions(fired)
+      test("removes the Accounts session when the CLI clears its auth file", async () => {
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
+        const { provider, apiService } = createProvider()
+        const { watcher } = stubAuthWatcher()
+        sinon.stub(apiService, "getUser").resolves({
+          email: "test@example.com",
+          full_name: "Test",
+        })
+        try {
+          await provider.startWatching()
+          const [session] = await provider.getSessions()
+          assert.ok(session)
+          const changed = sinon.spy()
+          provider.onDidChangeSessions(changed)
 
-        // Call checkAndFireAuthState directly (private, use any cast)
-        await (provider as any).checkAndFireAuthState()
-        assert.ok(
-          !fired.called,
-          "should not fire when state unchanged (still logged out)",
-        )
+          fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+          await watcher.onDidDelete.firstCall.args[0]()
 
-        // Now become logged in
-        const token = validToken()
-        fsStub.fake.readFile.resolves(
-          Buffer.from(JSON.stringify({ access_token: token })),
-        )
-        sinon
-          .stub(globalThis, "fetch")
-          .resolves(
-            mockResponse({ email: "test@example.com", full_name: "Test" }),
-          )
-
-        await (provider as any).checkAndFireAuthState()
-        assert.ok(
-          fired.callCount >= 1,
-          "should fire when state changes to logged in",
-        )
-
-        await provider.dispose()
+          assert.deepStrictEqual(changed.args, [
+            [{ added: [], removed: [session], changed: [] }],
+          ])
+          assert.deepStrictEqual(await provider.getSessions(), [])
+        } finally {
+          await provider.dispose()
+        }
       })
-    })
 
-    suite("dispose", () => {
-      test("clears polling interval", async () => {
-        const clock = sinon.useFakeTimers({ shouldAdvanceTime: true })
+      test("keeps the Accounts session if CLI credentials reappear before sign-out", async () => {
+        const readFile = fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
         const { provider } = createProvider()
+        const { watcher } = stubAuthWatcher()
+        try {
+          await provider.startWatching()
+          const changed = sinon.spy()
+          provider.onDidChangeSessions(changed)
 
-        fsStub.fake.readFile.rejects(new Error("File not found"))
+          readFile
+            .onCall(readFile.callCount)
+            .rejects(vscode.FileSystemError.FileNotFound())
+          await watcher.onDidDelete.firstCall.args[0]()
 
-        await provider.startWatching()
+          sinon.assert.notCalled(changed)
+        } finally {
+          await provider.dispose()
+        }
+      })
 
-        await clock.tickAsync(3100)
-        const callCount = fsStub.fake.readFile.callCount
+      test("adds the Accounts session once when the CLI saves a login", async () => {
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        const { provider, apiService } = createProvider()
+        const { watcher, create } = stubAuthWatcher()
+        sinon.stub(apiService, "getUser").resolves({
+          email: "test@example.com",
+          full_name: "Test",
+        })
+        try {
+          await provider.startWatching()
+          const [pattern] = create.firstCall.args
+          assert.ok(pattern instanceof vscode.RelativePattern)
+          assert.strictEqual(pattern.pattern, "auth.json")
+          const changed = sinon.spy()
+          provider.onDidChangeSessions(changed)
 
-        await provider.dispose()
+          fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
+          await Promise.all([
+            watcher.onDidCreate.firstCall.args[0](),
+            watcher.onDidChange.firstCall.args[0](),
+          ])
 
-        await clock.tickAsync(6000)
-        assert.strictEqual(fsStub.fake.readFile.callCount, callCount)
+          const [session] = await provider.getSessions()
+          assert.strictEqual(session.account.label, "test@example.com")
+          assert.deepStrictEqual(changed.args, [
+            [{ added: [session], removed: [], changed: [] }],
+          ])
+        } finally {
+          await provider.dispose()
+        }
+        sinon.assert.calledOnce(watcher.dispose)
+      })
 
-        clock.restore()
+      test("replaces the Accounts entry when the CLI switches accounts", async () => {
+        fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        const { provider, apiService } = createProvider()
+        const { watcher } = stubAuthWatcher()
+        const getUser = sinon.stub(apiService, "getUser")
+        getUser.resolves({ email: "first@example.com", full_name: "First" })
+        try {
+          await provider.startWatching()
+          fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
+          await watcher.onDidCreate.firstCall.args[0]()
+          const [previous] = await provider.getSessions()
+          const changed = sinon.spy()
+          provider.onDidChangeSessions(changed)
+
+          fsStub.fake.readFile.resolves(authFile("fcs_other"))
+          getUser.resolves({ email: "second@example.com", full_name: "Second" })
+          await watcher.onDidChange.firstCall.args[0]()
+          const [session] = await provider.getSessions()
+
+          assert.strictEqual(session.account.label, "second@example.com")
+          assert.deepStrictEqual(changed.args, [
+            [{ added: [session], removed: [previous], changed: [] }],
+          ])
+        } finally {
+          await provider.dispose()
+        }
+      })
+
+      test("watches the browser sign-in secret", async () => {
+        const { provider, context, apiService, cli } = createProvider()
+        cli.hasCloudCliHost.returns(false)
+        const { create } = stubAuthWatcher()
+        const subscribe = sinon
+          .stub(context.secrets, "onDidChange")
+          .returns({ dispose: sinon.stub() })
+        sinon.stub(apiService, "getUser").resolves({
+          email: "web@example.com",
+          full_name: "Web",
+        })
+        try {
+          await provider.startWatching()
+          const changed =
+            new Promise<vscode.AuthenticationProviderAuthenticationSessionsChangeEvent>(
+              (resolve) => provider.onDidChangeSessions(resolve),
+            )
+          await context.secrets.store(
+            "fastapi-cloud-access-token",
+            SESSION_TOKEN,
+          )
+          subscribe.firstCall.args[0]({ key: "fastapi-cloud-access-token" })
+
+          const event = await changed
+          assert.strictEqual(event.added?.[0]?.account.label, "web@example.com")
+          sinon.assert.notCalled(create)
+        } finally {
+          await provider.dispose()
+        }
       })
     })
   })
