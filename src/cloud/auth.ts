@@ -6,7 +6,6 @@ import {
   CancellationError,
   Disposable,
   EventEmitter,
-  type ExtensionContext,
   env,
   FileSystemError,
   ProgressLocation,
@@ -24,7 +23,6 @@ import { cloudCli } from "./cli"
 export const AUTH_PROVIDER_ID = "fastapi-vscode"
 export const NAME = "FastAPI Cloud"
 const AUTH_FILE_NAME = "auth.json"
-const SECRET_STORAGE_KEY = "fastapi-cloud-access-token"
 export const SESSION_ID = "fastapi-cloud-session"
 export const ACCOUNT_ID = "fastapi-cloud-account"
 export const REVOKE_FAILED_MESSAGE =
@@ -32,36 +30,6 @@ export const REVOKE_FAILED_MESSAGE =
 
 async function getCliAuthUri(): Promise<Uri> {
   return Uri.joinPath(Uri.file(await getCloudCliConfigDir()), AUTH_FILE_NAME)
-}
-
-async function waitForSignIn<T>(
-  verificationUri: string,
-  wait: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  if (!(await env.openExternal(Uri.parse(verificationUri)))) {
-    throw new Error("Could not open the FastAPI Cloud sign-in page.")
-  }
-
-  return window.withProgress(
-    {
-      location: ProgressLocation.Notification,
-      title: "Signing in to FastAPI Cloud...",
-      cancellable: true,
-    },
-    async (_progress, cancellation) => {
-      if (cancellation.isCancellationRequested) throw new CancellationError()
-      const abort = new AbortController()
-      const listener = cancellation.onCancellationRequested(() => abort.abort())
-      try {
-        return await wait(abort.signal)
-      } catch (error) {
-        if (abort.signal.aborted) throw new CancellationError()
-        throw error
-      } finally {
-        listener.dispose()
-      }
-    },
-  )
 }
 
 export class CloudAuthenticationProvider
@@ -79,7 +47,6 @@ export class CloudAuthenticationProvider
   private _disposable: Disposable
 
   constructor(
-    private readonly context: ExtensionContext,
     private readonly apiService: ApiService,
     private readonly getWorkspaceRoot: () => Uri | null,
   ) {
@@ -105,23 +72,17 @@ export class CloudAuthenticationProvider
         log("Could not refresh the FastAPI Cloud session."),
       )
 
-    if (cloudCli.hasCloudCliHost()) {
-      const dir = await getCloudCliConfigDir().catch(() => undefined)
-      if (!dir) return
-      const watcher = workspace.createFileSystemWatcher(
-        new RelativePattern(Uri.file(dir), AUTH_FILE_NAME),
-      )
-      this.authWatcher = Disposable.from(
-        watcher,
-        watcher.onDidCreate(refresh),
-        watcher.onDidChange(refresh),
-        watcher.onDidDelete(refresh),
-      )
-    } else {
-      this.authWatcher = this.context.secrets.onDidChange(({ key }) => {
-        if (key === SECRET_STORAGE_KEY) void refresh()
-      })
-    }
+    const dir = await getCloudCliConfigDir().catch(() => undefined)
+    if (!dir) return
+    const watcher = workspace.createFileSystemWatcher(
+      new RelativePattern(Uri.file(dir), AUTH_FILE_NAME),
+    )
+    this.authWatcher = Disposable.from(
+      watcher,
+      watcher.onDidCreate(refresh),
+      watcher.onDidChange(refresh),
+      watcher.onDidDelete(refresh),
+    )
 
     // Catch a credential change between the initial read and listener registration.
     await refresh()
@@ -148,9 +109,6 @@ export class CloudAuthenticationProvider
   }
 
   private async getToken(): Promise<string | undefined> {
-    if (!cloudCli.hasCloudCliHost()) {
-      return this.context.secrets.get(SECRET_STORAGE_KEY)
-    }
     const content = await workspace.fs.readFile(await getCliAuthUri())
     const config = JSON.parse(Buffer.from(content).toString("utf8")) as {
       access_token?: unknown
@@ -256,67 +214,51 @@ export class CloudAuthenticationProvider
     )
       throw new Error("Could not start FastAPI Cloud sign-in.")
 
+    if (!(await env.openExternal(Uri.parse(data.verification_uri_complete)))) {
+      throw new Error("Could not open the FastAPI Cloud sign-in page.")
+    }
+
     // The CLI waits up to five minutes and writes the login to auth.json.
-    const result = await waitForSignIn(
-      data.verification_uri_complete,
-      (signal) =>
-        cloudCli.runCloudCliJson<{ authenticated: boolean }>(
-          command,
-          [
-            "auth",
-            "wait",
-            "--device-code",
-            data.device_code,
-            "--interval",
-            String(Math.max(5, data.interval)),
-          ],
-          { signal, timeout: 330_000 },
-        ),
+    const result = await window.withProgress(
+      {
+        location: ProgressLocation.Notification,
+        title: "Signing in to FastAPI Cloud...",
+        cancellable: true,
+      },
+      async (_progress, cancellation) => {
+        if (cancellation.isCancellationRequested) throw new CancellationError()
+        const abort = new AbortController()
+        const listener = cancellation.onCancellationRequested(() =>
+          abort.abort(),
+        )
+        try {
+          return await cloudCli.runCloudCliJson<{ authenticated: boolean }>(
+            command,
+            [
+              "auth",
+              "wait",
+              "--device-code",
+              data.device_code,
+              "--interval",
+              String(Math.max(5, data.interval)),
+            ],
+            { signal: abort.signal, timeout: 330_000 },
+          )
+        } finally {
+          listener.dispose()
+        }
+      },
     )
     if (result.data?.authenticated !== true) {
       throw new Error("Unable to sign in to FastAPI Cloud. Please try again.")
     }
   }
 
-  private async signInInBrowser(): Promise<void> {
-    let deviceCodeResponse: Awaited<ReturnType<ApiService["requestDeviceCode"]>>
-    try {
-      deviceCodeResponse =
-        await this.apiService.requestDeviceCode(AUTH_PROVIDER_ID)
-    } catch (error) {
-      if (
-        error instanceof TypeError &&
-        (error.message === "Failed to fetch" ||
-          error.message === "fetch failed")
-      ) {
-        throw new Error(
-          "Unable to connect to FastAPI Cloud. Please check your network connection and try again.",
-        )
-      }
-      throw error
-    }
-    const verificationUri =
-      deviceCodeResponse.verification_uri_complete ||
-      `${deviceCodeResponse.verification_uri}?user_code=${deviceCodeResponse.user_code}`
-    const intervalMs = (deviceCodeResponse.interval ?? 5) * 1000
-    const token = await waitForSignIn(verificationUri, (signal) =>
-      this.apiService.pollDeviceToken(
-        AUTH_PROVIDER_ID,
-        deviceCodeResponse.device_code,
-        intervalMs,
-        signal,
-      ),
-    )
-
-    await this.context.secrets.store(SECRET_STORAGE_KEY, token)
-  }
-
   public async createSession(): Promise<AuthenticationSession> {
     const [existingSession] = await this.getSessions()
     if (existingSession) return existingSession
 
-    if (cloudCli.hasCloudCliHost()) await this.signInWithCli()
-    else await this.signInInBrowser()
+    await this.signInWithCli()
 
     const [session] = await this.getSessions()
     if (!session) {
@@ -337,18 +279,14 @@ export class CloudAuthenticationProvider
     if (!token) return
     const session = this.toSession(token)
     const previousToken = this.lastSession?.accessToken
-    if (cloudCli.hasCloudCliHost()) {
-      try {
-        await workspace.fs.delete(await getCliAuthUri())
-      } catch (error) {
-        if (
-          !(error instanceof FileSystemError && error.code === "FileNotFound")
-        ) {
-          throw error
-        }
+    try {
+      await workspace.fs.delete(await getCliAuthUri())
+    } catch (error) {
+      if (
+        !(error instanceof FileSystemError && error.code === "FileNotFound")
+      ) {
+        throw error
       }
-    } else {
-      await this.context.secrets.delete(SECRET_STORAGE_KEY)
     }
 
     if (this.lastSession?.accessToken === previousToken) {

@@ -30,23 +30,6 @@ function authFile(token: string): Buffer {
   return Buffer.from(JSON.stringify({ access_token: token }))
 }
 
-function createMockContext(): vscode.ExtensionContext {
-  const secrets: Record<string, string> = {}
-  return {
-    secrets: {
-      get: sinon.stub().callsFake(async (key: string) => secrets[key]),
-      store: sinon.stub().callsFake(async (key: string, value: string) => {
-        secrets[key] = value
-      }),
-      delete: sinon.stub().callsFake(async (key: string) => {
-        delete secrets[key]
-      }),
-      onDidChange: new vscode.EventEmitter<vscode.SecretStorageChangeEvent>()
-        .event,
-    },
-  } as unknown as vscode.ExtensionContext
-}
-
 suite("cloud/auth", () => {
   suite("CloudAuthenticationProvider", () => {
     let fsStub: ReturnType<typeof stubFs>
@@ -64,7 +47,6 @@ suite("cloud/auth", () => {
     })
 
     function createProvider() {
-      const context = createMockContext()
       const apiService = new ApiService()
       const root = vscode.Uri.file("/test-workspace")
       const command = {
@@ -73,18 +55,13 @@ suite("cloud/auth", () => {
         cwd: root.fsPath,
       }
       const cli = {
-        hasCloudCliHost: sinon.stub(cloudCli, "hasCloudCliHost").returns(true),
         resolveCloudCli: sinon
           .stub(cloudCli, "resolveCloudCli")
           .resolves(command),
         runCloudCliJson: sinon.stub(cloudCli, "runCloudCliJson"),
       }
-      const provider = new CloudAuthenticationProvider(
-        context,
-        apiService,
-        () => root,
-      )
-      return { provider, context, apiService, cli, root, command }
+      const provider = new CloudAuthenticationProvider(apiService, () => root)
+      return { provider, apiService, cli, root, command }
     }
 
     suite("getSessions", () => {
@@ -290,10 +267,12 @@ suite("cloud/auth", () => {
         await provider.dispose()
       })
 
-      test("clears a browser session even if token revocation fails", async () => {
-        const { provider, context, apiService, cli } = createProvider()
-        cli.hasCloudCliHost.returns(false)
-        await context.secrets.store("fastapi-cloud-access-token", SESSION_TOKEN)
+      test("clears the shared session even if token revocation fails", async () => {
+        fsStub.fake.readFile.resolves(authFile(SESSION_TOKEN))
+        fsStub.fake.delete.callsFake(async () => {
+          fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
+        })
+        const { provider, apiService } = createProvider()
         const logout = sinon
           .stub(apiService, "logout")
           .rejects(new Error("offline"))
@@ -301,13 +280,9 @@ suite("cloud/auth", () => {
 
         await provider.signOut()
 
-        assert.strictEqual(
-          await context.secrets.get("fastapi-cloud-access-token"),
-          undefined,
-        )
+        assert.deepStrictEqual(await provider.getSessions(), [])
         sinon.assert.calledOnceWithExactly(logout, SESSION_TOKEN)
         assert.deepStrictEqual(warning.args, [[REVOKE_FAILED_MESSAGE]])
-        sinon.assert.notCalled(cli.runCloudCliJson)
         await provider.dispose()
       })
 
@@ -456,37 +431,6 @@ suite("cloud/auth", () => {
         cancellation.dispose()
         await provider.dispose()
       })
-
-      test("signs in with SecretStorage in a browser-only host", async () => {
-        const { provider, context, apiService, cli } = createProvider()
-        cli.hasCloudCliHost.returns(false)
-        sinon.stub(apiService, "requestDeviceCode").resolves({
-          device_code: authorization.device_code,
-          user_code: "USER-CODE",
-          verification_uri: "https://auth.example.com/device",
-        })
-        sinon.stub(apiService, "pollDeviceToken").resolves(SESSION_TOKEN)
-        sinon
-          .stub(apiService, "getUser")
-          .resolves({ email: "web@example.com", full_name: "Web" })
-        const open = sinon.stub(vscode.env, "openExternal").resolves(true)
-        sinon.stub(vscode.window, "showInformationMessage")
-        stubProgress()
-
-        const session = await provider.createSession()
-
-        assert.strictEqual(session.accessToken, SESSION_TOKEN)
-        assert.strictEqual(
-          await context.secrets.get("fastapi-cloud-access-token"),
-          SESSION_TOKEN,
-        )
-        assert.strictEqual(
-          open.firstCall.args[0].toString(true),
-          "https://auth.example.com/device?user_code=USER-CODE",
-        )
-        sinon.assert.notCalled(cli.resolveCloudCli)
-        await provider.dispose()
-      })
     })
 
     suite("watching credentials", () => {
@@ -609,37 +553,6 @@ suite("cloud/auth", () => {
           assert.deepStrictEqual(changed.args, [
             [{ added: [session], removed: [previous], changed: [] }],
           ])
-        } finally {
-          await provider.dispose()
-        }
-      })
-
-      test("watches the browser sign-in secret", async () => {
-        const { provider, context, apiService, cli } = createProvider()
-        cli.hasCloudCliHost.returns(false)
-        const { create } = stubAuthWatcher()
-        const subscribe = sinon
-          .stub(context.secrets, "onDidChange")
-          .returns({ dispose: sinon.stub() })
-        sinon.stub(apiService, "getUser").resolves({
-          email: "web@example.com",
-          full_name: "Web",
-        })
-        try {
-          await provider.startWatching()
-          const changed =
-            new Promise<vscode.AuthenticationProviderAuthenticationSessionsChangeEvent>(
-              (resolve) => provider.onDidChangeSessions(resolve),
-            )
-          await context.secrets.store(
-            "fastapi-cloud-access-token",
-            SESSION_TOKEN,
-          )
-          subscribe.firstCall.args[0]({ key: "fastapi-cloud-access-token" })
-
-          const event = await changed
-          assert.strictEqual(event.added?.[0]?.account.label, "web@example.com")
-          sinon.assert.notCalled(create)
         } finally {
           await provider.dispose()
         }

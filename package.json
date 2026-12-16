@@ -127,27 +127,27 @@
         },
         {
           "command": "fastapi-vscode.linkApp",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         },
         {
           "command": "fastapi-vscode.unlinkApp",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         },
         {
           "command": "fastapi-vscode.signIn",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         },
         {
           "command": "fastapi-vscode.deploy",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         },
         {
           "command": "fastapi-vscode.signOut",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         },
         {
           "command": "fastapi-vscode.viewLogs",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         }
       ],
       "view/title": [
@@ -209,7 +209,7 @@
           "id": "fastapi-cloud-logs",
           "name": "Logs",
           "type": "webview",
-          "when": "config.fastapi.cloud.enabled"
+          "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)"
         }
       ]
     },
@@ -267,7 +267,7 @@
               "image": "media/walkthrough/deploy.gif",
               "altText": "Deploying a FastAPI app to FastAPI Cloud"
             },
-            "when": "config.fastapi.cloud.enabled",
+            "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)",
             "completionEvents": [
               "onCommand:fastapi-vscode.deploy"
             ]
@@ -280,7 +280,7 @@
               "image": "media/walkthrough/logs.gif",
               "altText": "Streaming application logs in FastAPI Cloud panel"
             },
-            "when": "config.fastapi.cloud.enabled",
+            "when": "config.fastapi.cloud.enabled && (!isWeb || remoteName)",
             "completionEvents": [
               "onCommand:fastapi-vscode.viewLogs"
             ]
