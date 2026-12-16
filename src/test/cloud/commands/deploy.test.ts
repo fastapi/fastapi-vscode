@@ -110,7 +110,6 @@ suite("cloud/commands/deploy", () => {
       "deploy",
       "--app-id",
       app.id,
-      "--no-wait",
     ])
   })
 
@@ -123,8 +122,8 @@ suite("cloud/commands/deploy", () => {
     sinon.assert.calledOnceWithExactly(
       cli.run,
       sinon.match({ cwd: workspaceRoot.fsPath }),
-      ["deploy", "--app-id", config.app_id, "--no-wait"],
-      { timeout: 600_000 },
+      ["deploy", "--app-id", config.app_id],
+      { timeout: 0 },
     )
     sinon.assert.calledOnceWithExactly(
       context.apiService.getDeployment,

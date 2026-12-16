@@ -19,7 +19,6 @@ import { createNewApp, pickExistingApp, pickTeam } from "../ui/pickers"
 // 300 attempts x 2 seconds = 10 minutes maximum
 const MAX_POLL_ATTEMPTS = 300
 const DEPLOYMENT_POLL_INTERVAL_MS = 2000
-const UPLOAD_TIMEOUT_MS = 10 * 60 * 1000
 
 export interface DeployContext {
   workspaceRoot: vscode.Uri | null
@@ -98,8 +97,8 @@ export async function deploy(context: DeployContext): Promise<boolean> {
     const { data: deployment } = await cloudCli.runCloudCliJson<{
       deployment_id: string
       dashboard_url: string
-    }>(command, ["deploy", "--app-id", config.app_id, "--no-wait"], {
-      timeout: UPLOAD_TIMEOUT_MS,
+    }>(command, ["deploy", "--app-id", config.app_id], {
+      timeout: 0,
     })
     if (!deployment?.deployment_id) {
       throw new Error(
