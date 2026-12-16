@@ -40,7 +40,8 @@
   "capabilities": {
     "virtualWorkspaces": true,
     "untrustedWorkspaces": {
-      "supported": true
+      "supported": "limited",
+      "description": "FastAPI Cloud commands that run the CLI require a trusted workspace."
     }
   },
   "contributes": {

@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import { log } from "../../utils/logger"
 import { trackCloudDashboardOpened } from "../../utils/telemetry"
 import type { ApiService } from "../api"
 import { AUTH_PROVIDER_ID } from "../auth"
@@ -77,11 +78,12 @@ export async function deploy(
     await configService.writeConfig(workspaceRoot, config)
   }
 
+  const appId = config.app_id
   try {
     statusBarItem.text = "$(sync~spin) Preparing and uploading..."
     const { data } = await cloudCli.runCloudCliJson<{
       dashboard_url: string
-    }>(command, ["deploy", "--app-id", config.app_id], {
+    }>(command, ["deploy", "--app-id", appId], {
       timeout: 0,
     })
     const dashboardUrl = data?.dashboard_url
@@ -92,15 +94,16 @@ export async function deploy(
     }
 
     statusBarItem.text = `$(cloud) ${config.app_slug ?? "Upload complete"}`
-    const action = await ui.showInformationMessage(
-      "Upload complete",
-      "View Dashboard",
-    )
-    if (action === "View Dashboard") {
-      void vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
-      trackCloudDashboardOpened(config.app_id)
-    }
-    return config.app_id
+    void ui
+      .showInformationMessage("Upload complete", "View Dashboard")
+      .then(async (action) => {
+        if (action === "View Dashboard") {
+          await vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
+          trackCloudDashboardOpened(appId)
+        }
+      })
+      .catch(() => log("Could not handle the upload completion notification."))
+    return appId
   } catch (error) {
     statusBarItem.text = "$(cloud) Deploy failed"
     void ui.showErrorMessage(

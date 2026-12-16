@@ -102,11 +102,19 @@ suite("cloud/commands/deploy", () => {
     ])
   })
 
-  test("reports upload completion and opens the CLI dashboard URL", async () => {
+  test("finishes the upload before the user selects the dashboard action", async () => {
     const { context, cli, showInfo, showError, open } = stubDeployment()
-    showInfo.resolves("View Dashboard")
+    let selectAction!: (action: string) => void
+    const notification = new Promise<string>((resolve) => {
+      selectAction = resolve
+    })
+    showInfo.returns(notification)
 
-    assert.strictEqual(await deploy(context), config.app_id)
+    const result = await Promise.race([
+      deploy(context),
+      new Promise<void>((resolve) => setImmediate(resolve)),
+    ])
+    assert.strictEqual(result, config.app_id)
     sinon.assert.calledOnceWithExactly(cli.resolve, workspaceRoot)
     sinon.assert.calledOnceWithExactly(
       cli.run,
@@ -120,6 +128,10 @@ suite("cloud/commands/deploy", () => {
       "View Dashboard",
     )
     sinon.assert.notCalled(showError)
+    sinon.assert.notCalled(open)
+
+    selectAction("View Dashboard")
+    await notification
     sinon.assert.calledOnceWithExactly(open, vscode.Uri.parse(dashboardUrl))
   })
 
