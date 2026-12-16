@@ -8,8 +8,6 @@ import { AUTH_PROVIDER_ID } from "../auth"
 import { cloudCli } from "../cli"
 import type { ConfigService } from "../config"
 import {
-  type App,
-  type Config,
   type Deployment,
   DeploymentStatus,
   failedStatuses,
@@ -59,9 +57,8 @@ export async function deploy(context: DeployContext): Promise<boolean> {
   const command = await cloudCli.resolveCloudCli(workspaceRoot)
   if (!command) return false
 
-  const existingConfig = await configService.getConfig(workspaceRoot)
-  const config: Config = existingConfig ?? { app_id: "", team_id: "" }
-  if (!config.app_id) {
+  let config = await configService.getConfig(workspaceRoot)
+  if (!config?.app_id) {
     const team = await pickTeam(apiService)
     if (!team) return false
 
@@ -82,18 +79,17 @@ export async function deploy(context: DeployContext): Promise<boolean> {
     )
     if (!choice) return false
 
-    let app: App | null
-    if (choice.id === "create") {
-      const folderName = workspaceRoot.path.split("/").pop() || "my-app"
-      app = await createNewApp(apiService, team, folderName)
-    } else {
-      app = await pickExistingApp(apiService, team)
-    }
+    const app =
+      choice.id === "create"
+        ? await createNewApp(
+            apiService,
+            team,
+            workspaceRoot.path.split("/").pop() || "my-app",
+          )
+        : await pickExistingApp(apiService, team)
     if (!app) return false
 
-    config.app_id = app.id
-    config.team_id = team.id
-    config.app_slug = app.slug
+    config = { app_id: app.id, team_id: team.id, app_slug: app.slug }
     await configService.writeConfig(workspaceRoot, config)
   }
 
@@ -124,11 +120,11 @@ export async function deploy(context: DeployContext): Promise<boolean> {
       result !== null &&
       (result.status === DeploymentStatus.success ||
         result.status === DeploymentStatus.verifying_skipped)
+    let action: string | undefined
 
     if (isSuccess) {
       statusBarItem.text = `$(cloud) ${config.app_slug ?? "Deployed"}`
-
-      const action = await ui.showInformationMessage(
+      action = await ui.showInformationMessage(
         "Deployed successfully!",
         "Open App",
         ...dashboardAction,
@@ -137,32 +133,28 @@ export async function deploy(context: DeployContext): Promise<boolean> {
       if (action === "Open App" && result.url) {
         vscode.env.openExternal(vscode.Uri.parse(result.url))
         trackCloudAppOpened(config.app_id)
-      } else if (action === "View Dashboard" && dashboard) {
-        vscode.env.openExternal(vscode.Uri.parse(dashboard))
-        trackCloudDashboardOpened(config.app_id)
       }
-      return true
+    } else if (result) {
+      statusBarItem.text = "$(cloud) Deploy failed"
+      action = await ui.showErrorMessage(
+        result.status === DeploymentStatus.extracting_failed_archive_too_large
+          ? "The extracted archive is too large. Exclude files with .fastapicloudignore."
+          : "Deployment failed.",
+        ...dashboardAction,
+      )
+    } else {
+      statusBarItem.text = "$(cloud) Deployment uploaded"
+      action = await ui.showInformationMessage(
+        "Upload complete. We couldn't confirm the deployment status.",
+        ...dashboardAction,
+      )
     }
 
-    statusBarItem.text = result
-      ? "$(cloud) Deploy failed"
-      : "$(cloud) Deployment uploaded"
-    const action = result
-      ? await ui.showErrorMessage(
-          result.status === DeploymentStatus.extracting_failed_archive_too_large
-            ? "The extracted archive is too large. Exclude files with .fastapicloudignore."
-            : "Deployment failed.",
-          ...dashboardAction,
-        )
-      : await ui.showInformationMessage(
-          "Upload complete. We couldn't confirm the deployment status.",
-          ...dashboardAction,
-        )
     if (action === "View Dashboard" && dashboard) {
       vscode.env.openExternal(vscode.Uri.parse(dashboard))
       trackCloudDashboardOpened(config.app_id)
     }
-    return false
+    return isSuccess
   } catch (error) {
     statusBarItem.text = "$(cloud) Deploy failed"
     void ui.showErrorMessage(

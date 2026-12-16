@@ -22,21 +22,25 @@ async function runCloudCli(
   { executable, args, cwd }: CloudCliCommand,
   commandArgs: string[],
   { timeout = 10_000, signal }: CloudCliOptions = {},
-  env = process.env,
 ) {
   // The browser extension host can't load Node modules.
   const { execFile } = await import("node:child_process")
   const { promisify, stripVTControlCharacters } = await import("node:util")
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    FASTAPI_CLOUD_CLI_CONFIG_DIR: await getCloudCliConfigDir(),
+  }
+  if (commandArgs[0] === "deploy") {
+    // Deploy prefers an inherited CI token over the VS Code user's session.
+    delete env.FASTAPI_CLOUD_TOKEN
+  }
 
   const { stdout } = await promisify(execFile)(
     executable,
     [...args, ...commandArgs],
     {
       cwd,
-      env: {
-        ...env,
-        FASTAPI_CLOUD_CLI_CONFIG_DIR: await getCloudCliConfigDir(),
-      },
+      env,
       signal,
       timeout,
       windowsHide: true,
@@ -54,14 +58,8 @@ async function runCloudCliJson<T>(
   args: string[],
   options?: CloudCliOptions,
 ): Promise<{ data?: T }> {
-  // Cloud commands use the signed-in user's credentials.
-  const env = { ...process.env }
-  delete env.FASTAPI_CLOUD_TOKEN
-
   try {
-    return JSON.parse(
-      await runCloudCli(command, [...args, "--json"], options, env),
-    )
+    return JSON.parse(await runCloudCli(command, [...args, "--json"], options))
   } catch (error) {
     if (options?.signal?.aborted) throw new vscode.CancellationError()
     // Subprocess errors can contain credentials. Only use known error codes.
