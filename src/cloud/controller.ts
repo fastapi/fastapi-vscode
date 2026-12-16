@@ -239,11 +239,7 @@ export class CloudController {
   }
 
   async linkProject(workspaceRoot?: vscode.Uri): Promise<void> {
-    const linked = await linkProject(
-      this.apiService,
-      this.configService,
-      workspaceRoot,
-    )
+    const linked = await linkProject(this.apiService, workspaceRoot)
     if (linked) {
       await this.refresh(linked)
       await this.statusBarManager.update()
@@ -264,7 +260,6 @@ export class CloudController {
 
   async unlinkProject(workspaceRoot?: vscode.Uri): Promise<void> {
     const unlinked = await unlinkProject(
-      this.configService,
       (uri) => this.getState(uri),
       workspaceRoot,
     )

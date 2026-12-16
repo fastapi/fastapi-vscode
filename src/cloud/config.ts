@@ -79,15 +79,6 @@ export class ConfigService {
     }
   }
 
-  async deleteConfig(workspaceRoot: vscode.Uri) {
-    try {
-      const dirUri = vscode.Uri.joinPath(workspaceRoot, CONFIG_DIR)
-      await vscode.workspace.fs.delete(dirUri, { recursive: true })
-    } catch {
-      // No project linked
-    }
-  }
-
   dispose() {
     this.fileWatcher?.dispose()
     this._onConfigStateChanged.dispose()

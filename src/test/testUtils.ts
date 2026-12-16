@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import sinon from "sinon"
 import * as vscode from "vscode"
 import { ApiService } from "../cloud/api"
+import { cloudCli } from "../cloud/cli"
 import type { ConfigService } from "../cloud/config"
 import type { FileSystem } from "../core/filesystem"
 
@@ -233,9 +234,20 @@ export function mockConfigService() {
   return {
     getConfig: sinon.stub(),
     writeConfig: sinon.stub(),
-    deleteConfig: sinon.stub(),
     startWatching: sinon.stub(),
     dispose: sinon.stub(),
     onConfigStateChanged: sinon.stub(),
   } as unknown as sinon.SinonStubbedInstance<ConfigService>
+}
+
+export function stubCloudCli() {
+  const resolve = sinon
+    .stub(cloudCli, "resolveCloudCli")
+    .callsFake(async (root) => ({
+      executable: "fastapi",
+      args: ["cloud"],
+      cwd: root?.fsPath,
+    }))
+  const run = sinon.stub(cloudCli, "runCloudCliJson").resolves({})
+  return { resolve, run }
 }

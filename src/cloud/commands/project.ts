@@ -4,6 +4,7 @@ import {
   trackCloudProjectUnlinked,
 } from "../../utils/telemetry"
 import type { ApiService } from "../api"
+import { cloudCli } from "../cli"
 import type { ConfigService } from "../config"
 import type { WorkspaceState } from "../types"
 import {
@@ -15,7 +16,6 @@ import {
 
 export async function linkProject(
   apiService: ApiService,
-  configService: ConfigService,
   workspaceRoot?: vscode.Uri,
 ): Promise<vscode.Uri | null> {
   const targetFolder =
@@ -23,16 +23,22 @@ export async function linkProject(
     (await pickWorkspaceFolder("Select workspace folder to link"))
   if (!targetFolder) return null
 
+  const command = await cloudCli.resolveCloudCli(targetFolder)
+  if (!command) return null
+
   const team = await pickTeam(apiService)
   if (!team) return null
 
   const app = await pickExistingApp(apiService, team)
   if (!app) return null
 
-  await configService.writeConfig(targetFolder, {
-    app_id: app.id,
-    team_id: team.id,
-  })
+  await cloudCli.runCloudCliJson(command, [
+    "apps",
+    "link",
+    "--app-id",
+    app.id,
+    "--force",
+  ])
   trackCloudProjectLinked(app.slug)
   vscode.window.showInformationMessage(`Linked to ${app.slug}`)
   return targetFolder
@@ -65,7 +71,6 @@ export async function createAndLinkProject(
 }
 
 export async function unlinkProject(
-  configService: ConfigService,
   getState: (uri: vscode.Uri) => WorkspaceState,
   workspaceRoot?: vscode.Uri,
 ): Promise<vscode.Uri | null> {
@@ -86,11 +91,19 @@ export async function unlinkProject(
     "Unlink",
   )
 
-  if (confirm === "Unlink") {
-    await configService.deleteConfig(targetFolder)
-    trackCloudProjectUnlinked(label)
-    return targetFolder
+  if (confirm !== "Unlink") return null
+
+  const command = await cloudCli.resolveCloudCli(targetFolder)
+  if (!command) return null
+
+  try {
+    await cloudCli.runCloudCliJson(command, ["apps", "unlink"])
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    void vscode.window.showErrorMessage(`Failed to unlink app: ${message}`)
+    return null
   }
 
-  return null
+  trackCloudProjectUnlinked(label)
+  return targetFolder
 }
