@@ -194,8 +194,7 @@ suite("cloud/api", () => {
       sinon.stub(globalThis, "fetch").resolves(
         mockResponse(
           {
-            detail:
-              "App limit reached (3). Upgrade your plan to create more apps.",
+            detail: "You do not have access to this team.",
           },
           false,
           403,
@@ -203,8 +202,8 @@ suite("cloud/api", () => {
       )
 
       await assert.rejects(
-        () => api.createApp("team-id", "New App"),
-        /App limit reached \(3\). Upgrade your plan to create more apps\./,
+        () => api.getTeam("team-id"),
+        /You do not have access to this team\./,
       )
     })
 
@@ -212,8 +211,8 @@ suite("cloud/api", () => {
       sinon.stub(globalThis, "fetch").resolves(mockResponse({}, false, 500))
 
       await assert.rejects(
-        () => api.createApp("team-id", "New App"),
-        /API request failed: POST \/apps\/ returned 500/,
+        () => api.getTeam("team-id"),
+        /API request failed: GET \/teams\/team-id\/ returned 500/,
       )
     })
 
@@ -228,8 +227,8 @@ suite("cloud/api", () => {
       } as unknown as Response)
 
       await assert.rejects(
-        () => api.createApp("team-id", "New App"),
-        /API request failed: POST \/apps\/ returned 502/,
+        () => api.getTeam("team-id"),
+        /API request failed: GET \/teams\/team-id\/ returned 502/,
       )
     })
 
@@ -273,17 +272,6 @@ suite("cloud/api", () => {
       )
       assert.strictEqual(response.logs.length, 1)
       assert.strictEqual(response.has_more, true)
-    })
-
-    test("createApp sends POST", async () => {
-      const fetchStub = sinon
-        .stub(globalThis, "fetch")
-        .resolves(mockResponse({ id: "a1", name: "New App", slug: "new-app" }))
-
-      await api.createApp("team-id", "New App")
-
-      const [, options] = fetchStub.firstCall.args
-      assert.strictEqual(options?.method, "POST")
     })
 
     test("streamAppLogs throws with detail message from API error response", async () => {

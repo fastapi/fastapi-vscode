@@ -146,13 +146,6 @@ export class ApiService {
     return this.request<App>(`/apps/${appId}`)
   }
 
-  async createApp(teamId: string, name: string): Promise<App> {
-    return this.request<App>("/apps/", {
-      method: "POST",
-      body: JSON.stringify({ team_id: teamId, name }),
-    })
-  }
-
   async getAppLogs(options: {
     appId: string
     beforeNs?: string

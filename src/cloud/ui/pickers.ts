@@ -1,5 +1,6 @@
 import * as vscode from "vscode"
 import type { ApiService } from "../api"
+import { type CloudCliCommand, cloudCli } from "../cli"
 import type { App, Team } from "../types"
 import { ui } from "./dialogs"
 
@@ -108,14 +109,14 @@ export async function pickExistingApp(
   return picked?.app ?? null
 }
 
-/**
- * Shows input box to create a new app.
- */
+type CreatedApp = Pick<App, "id" | "slug">
+
+/** Shows an input box and creates the app through the CLI. */
 export async function createNewApp(
-  apiService: ApiService,
+  command: CloudCliCommand,
   team: Team,
   defaultName: string,
-): Promise<App | null> {
+): Promise<CreatedApp | null> {
   const appName = await vscode.window.showInputBox({
     prompt: "Enter app name",
     value: defaultName,
@@ -131,7 +132,16 @@ export async function createNewApp(
   if (!appName) return null
 
   try {
-    return await apiService.createApp(team.id, appName)
+    const { data } = await cloudCli.runCloudCliJson<{ app: CreatedApp }>(
+      command,
+      ["apps", "create", "--team-id", team.id, "--name", appName],
+    )
+    if (!data?.app?.id || !data.app.slug) {
+      throw new Error(
+        "Could not confirm app creation. Check the dashboard before trying again.",
+      )
+    }
+    return data.app
   } catch (error) {
     ui.showErrorMessage(
       `Failed to create app: ${error instanceof Error ? error.message : "Unknown error"}`,

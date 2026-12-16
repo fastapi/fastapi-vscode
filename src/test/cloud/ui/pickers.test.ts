@@ -9,7 +9,7 @@ import {
   pickTeam,
   pickWorkspaceFolder,
 } from "../../../cloud/ui/pickers"
-import { mockApiService } from "../../testUtils"
+import { mockApiService, stubCloudCli } from "../../testUtils"
 
 const team1: Team = { id: "t1", name: "Team One", slug: "team-one" }
 const team2: Team = { id: "t2", name: "Team Two", slug: "team-two" }
@@ -259,36 +259,45 @@ suite("cloud/ui/pickers", () => {
   })
 
   suite("createNewApp", () => {
+    const command = { executable: "fastapi", args: ["cloud"] }
+
     test("creates app with valid name", async () => {
-      const createdApp = { id: "a3", slug: "my-app", url: "", team_id: "t1" }
-      const api = mockApiService()
-      api.createApp.resolves(createdApp)
+      const createdApp = { id: "a3", slug: "my-app" }
+      const { run } = stubCloudCli()
+      run.resolves({ data: { app: createdApp } })
 
       sinon.stub(vscode.window, "showInputBox").resolves("my-app")
 
-      const result = await createNewApp(api, team1, "default-name")
+      const result = await createNewApp(command, team1, "default-name")
 
       assert.deepStrictEqual(result, createdApp)
+      sinon.assert.calledOnceWithExactly(run, command, [
+        "apps",
+        "create",
+        "--team-id",
+        team1.id,
+        "--name",
+        "my-app",
+      ])
     })
 
     test("returns null when user cancels input", async () => {
-      const api = mockApiService()
+      const { run } = stubCloudCli()
 
       sinon.stub(vscode.window, "showInputBox").resolves(undefined)
 
-      const result = await createNewApp(api, team1, "default-name")
+      const result = await createNewApp(command, team1, "default-name")
 
       assert.strictEqual(result, null)
+      sinon.assert.notCalled(run)
     })
 
     test("passes validateInput that enforces naming rules", async () => {
-      const api = mockApiService()
-
       const inputStub = sinon
         .stub(vscode.window, "showInputBox")
         .resolves(undefined)
 
-      await createNewApp(api, team1, "default-name")
+      await createNewApp(command, team1, "default-name")
 
       const options = inputStub.firstCall.args[0] as vscode.InputBoxOptions
       const validate = options.validateInput!
@@ -307,14 +316,14 @@ suite("cloud/ui/pickers", () => {
       assert.ok(validate("MY-APP"))
     })
 
-    test("returns null on API error", async () => {
-      const api = mockApiService()
-      api.createApp.rejects(new Error("Already exists"))
+    test("returns null on a CLI error", async () => {
+      const { run } = stubCloudCli()
+      run.rejects(new Error("FastAPI Cloud denied this request."))
 
       sinon.stub(vscode.window, "showInputBox").resolves("my-app")
       const errorStub = sinon.stub(ui, "showErrorMessage")
 
-      const result = await createNewApp(api, team1, "default-name")
+      const result = await createNewApp(command, team1, "default-name")
 
       assert.strictEqual(result, null)
       assert.ok(errorStub.calledOnce)

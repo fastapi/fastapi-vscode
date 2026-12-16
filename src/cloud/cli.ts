@@ -3,7 +3,7 @@ import { minimumCloudCliVersion as minimum } from "../../package.json"
 import { getCloudCliConfigDir } from "../env"
 import { ui } from "./ui/dialogs"
 
-interface CloudCliCommand {
+export interface CloudCliCommand {
   executable: string
   args: string[]
   cwd?: string
@@ -63,7 +63,7 @@ async function runCloudCliJson<T>(
   } catch (error) {
     if (options?.signal?.aborted) throw new vscode.CancellationError()
     // Subprocess errors can contain credentials. Only use known error codes.
-    let cliError: { code?: string; hint?: string } | undefined
+    let cliError: { code?: string; hint?: string; message?: string } | undefined
     const stdout = (error as { stdout?: string } | undefined)?.stdout
     if (typeof stdout === "string") {
       try {
@@ -78,6 +78,14 @@ async function runCloudCliJson<T>(
           "Unable to connect to FastAPI Cloud. Please check your network connection and try again.",
         )
       case "permission_denied":
+        if (
+          typeof cliError.message === "string" &&
+          /^App limit reached \(\d+\)\. Upgrade your plan to create more apps\.$/.test(
+            cliError.message,
+          )
+        ) {
+          throw new Error(cliError.message)
+        }
         throw new Error("FastAPI Cloud denied this request.")
       case "not_linked":
         throw new Error("No FastAPI Cloud app is linked to this folder.")

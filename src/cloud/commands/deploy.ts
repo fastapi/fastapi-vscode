@@ -67,7 +67,7 @@ export async function deploy(
     const app =
       choice.id === "create"
         ? await createNewApp(
-            apiService,
+            command,
             team,
             workspaceRoot.path.split("/").pop() || "my-app",
           )
