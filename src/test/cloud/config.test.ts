@@ -84,19 +84,6 @@ suite("cloud/config", () => {
     })
   })
 
-  suite("deleteConfig", () => {
-    test("deletes config directory recursively", async () => {
-      fsStub.fake.delete.resolves()
-
-      await config.deleteConfig(workspaceRoot)
-
-      assert.ok(fsStub.fake.delete.calledOnce)
-      const [uri, options] = fsStub.fake.delete.firstCall.args
-      assert.ok((uri as vscode.Uri).path.endsWith(".fastapicloud"))
-      assert.deepStrictEqual(options, { recursive: true })
-    })
-  })
-
   suite("startWatching", () => {
     test("creates file system watcher", () => {
       const mockWatcher = {

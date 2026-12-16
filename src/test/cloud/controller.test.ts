@@ -6,6 +6,7 @@ import { ACCOUNT_ID, NAME, SESSION_ID } from "../../cloud/auth"
 import { ConfigService } from "../../cloud/config"
 import { CloudController } from "../../cloud/controller"
 import type { App, Team } from "../../cloud/types"
+import { stubCloudCli } from "../testUtils"
 
 function createStatusBarStub() {
   return {
@@ -288,13 +289,11 @@ suite("cloud/controller", () => {
       quickPickStub.onSecondCall().resolves({ label: "", id: "unlink" } as any)
 
       sinon.stub(vscode.window, "showWarningMessage").resolves("Unlink" as any)
-      const deleteStub = sinon
-        .stub(deps.configService, "deleteConfig")
-        .resolves()
+      const { run } = stubCloudCli()
 
       await deps.controller.showMenu()
 
-      assert.ok(deleteStub.calledOnce)
+      sinon.assert.calledOnce(run)
 
       dispose(deps)
     })
@@ -804,9 +803,7 @@ suite("cloud/controller", () => {
         .stub(vscode.window, "showWarningMessage")
         .returns(warningPromise as any)
 
-      const deleteStub = sinon
-        .stub(deps.configService, "deleteConfig")
-        .resolves()
+      const { run } = stubCloudCli()
 
       await deps.controller.initialize()
 
@@ -816,55 +813,7 @@ suite("cloud/controller", () => {
       // Give the async callback time to execute
       await new Promise((resolve) => setTimeout(resolve, 10))
 
-      assert.ok(deleteStub.calledOnce)
-
-      dispose(deps)
-    })
-  })
-
-  suite("createAndLinkProject", () => {
-    test("delegates to linkCommands", async () => {
-      const deps = createController()
-      const workspace = vscode.Uri.file("/tmp/workspace")
-      const workspaceFolder = { uri: workspace, name: "workspace", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      const activeEditor = {
-        document: { uri: vscode.Uri.file("/tmp/workspace/file.py") },
-      }
-      Object.defineProperty(vscode.window, "activeTextEditor", {
-        value: activeEditor,
-        configurable: true,
-      })
-      sinon
-        .stub(vscode.workspace, "getWorkspaceFolder")
-        .returns(workspaceFolder)
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
-      sinon.stub(vscode.window, "showInputBox").resolves("my-new-app")
-      sinon.stub(deps.apiService, "createApp").resolves(testApp)
-      sinon.stub(deps.configService, "writeConfig").resolves()
-      sinon
-        .stub(vscode.window, "showInformationMessage")
-        .resolves(undefined as any)
-      sinon.stub(deps.apiService, "getApp").resolves(testApp)
-      sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
-      sinon
-        .stub(deps.configService, "getConfig")
-        .resolves({ app_id: "a1", team_id: "t1" })
-      sinon.stub(deps.configService, "startWatching")
-
-      await deps.controller.createAndLinkProject(workspace)
-
-      // Verify state is linked by checking status bar shows app slug
-      assert.strictEqual(deps.statusBar.text, "$(cloud) test-app")
+      sinon.assert.calledOnce(run)
 
       dispose(deps)
     })
@@ -1040,7 +989,7 @@ suite("cloud/controller", () => {
       dispose(deps)
     })
 
-    test("linkProject writes config to correct workspace", async () => {
+    test("linkProject runs the CLI in the selected workspace", async () => {
       const deps = createController()
       const workspace1 = vscode.Uri.file("/tmp/workspace1")
       const workspace2 = vscode.Uri.file("/tmp/workspace2")
@@ -1091,7 +1040,7 @@ suite("cloud/controller", () => {
       sinon.stub(deps.apiService, "getApp").resolves(testApp)
       sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
 
-      const writeStub = sinon.stub(deps.configService, "writeConfig").resolves()
+      const { run } = stubCloudCli()
       sinon
         .stub(vscode.window, "showInformationMessage")
         .resolves(undefined as any)
@@ -1103,71 +1052,8 @@ suite("cloud/controller", () => {
 
       await deps.controller.linkProject()
 
-      // Config should be written to workspace2
-      assert.ok(writeStub.calledOnce)
-      assert.strictEqual(
-        writeStub.firstCall.args[0].toString(),
-        workspace2.toString(),
-      )
-
-      dispose(deps)
-    })
-
-    test("unlinkProject deletes config from correct workspace", async () => {
-      const deps = createController()
-      const workspace1 = vscode.Uri.file("/tmp/workspace1")
-      const workspace2 = vscode.Uri.file("/tmp/workspace2")
-      const workspaceFolder1 = { uri: workspace1, name: "workspace1", index: 0 }
-      const workspaceFolder2 = { uri: workspace2, name: "workspace2", index: 1 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder1, workspaceFolder2],
-        configurable: true,
-      })
-
-      const getSessionStub = sinon.stub(vscode.authentication, "getSession")
-      getSessionStub.resolves(mockSession as any)
-
-      sinon.stub(deps.configService, "startWatching")
-
-      const getConfigStub = sinon.stub(deps.configService, "getConfig")
-      getConfigStub
-        .withArgs(workspace1)
-        .resolves({ app_id: "a1", team_id: "t1" })
-      getConfigStub
-        .withArgs(workspace2)
-        .resolves({ app_id: "a2", team_id: "t1" })
-
-      const getAppStub = sinon.stub(deps.apiService, "getApp")
-      getAppStub.withArgs("a1").resolves(testApp)
-      getAppStub.withArgs("a2").resolves(testApp2)
-
-      sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
-
-      await deps.controller.initialize()
-
-      // Mock QuickPick to select workspace2
-      sinon.stub(vscode.window, "showQuickPick").resolves({
-        label: "workspace2",
-        uri: workspace2,
-      } as any)
-
-      sinon.stub(vscode.window, "showWarningMessage").resolves("Unlink" as any)
-      const deleteStub = sinon
-        .stub(deps.configService, "deleteConfig")
-        .resolves()
-
-      // After unlinking, config returns null
-      getConfigStub.withArgs(workspace2).resolves(null)
-
-      await deps.controller.unlinkProject()
-
-      // Config should be deleted from workspace2
-      assert.ok(deleteStub.calledOnce)
-      assert.strictEqual(
-        deleteStub.firstCall.args[0].toString(),
-        workspace2.toString(),
-      )
+      sinon.assert.calledOnce(run)
+      assert.strictEqual(run.firstCall.args[0].cwd, workspace2.fsPath)
 
       dispose(deps)
     })

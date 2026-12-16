@@ -69,6 +69,8 @@ async function runCloudCliJson<T>(
         )
       case "permission_denied":
         throw new Error("FastAPI Cloud denied this request.")
+      case "not_linked":
+        throw new Error("No FastAPI Cloud app is linked to this folder.")
       case "timeout":
         throw new Error(
           "The FastAPI Cloud request timed out. Please try again.",

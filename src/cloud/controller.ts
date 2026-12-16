@@ -9,11 +9,7 @@ import { AUTH_PROVIDER_ID } from "./auth"
 import { signOut } from "./commands/auth"
 import { deploy } from "./commands/deploy"
 import { LOGS_VIEW_ID, type LogsViewProvider } from "./commands/logs"
-import {
-  createAndLinkProject,
-  linkProject,
-  unlinkProject,
-} from "./commands/project"
+import { linkProject, unlinkProject } from "./commands/project"
 import type { ConfigService } from "./config"
 import type { AuthProvider, WorkspaceState } from "./types"
 import { MenuHandler } from "./ui/menus"
@@ -239,23 +235,7 @@ export class CloudController {
   }
 
   async linkProject(workspaceRoot?: vscode.Uri): Promise<void> {
-    const linked = await linkProject(
-      this.apiService,
-      this.configService,
-      workspaceRoot,
-    )
-    if (linked) {
-      await this.refresh(linked)
-      await this.statusBarManager.update()
-    }
-  }
-
-  async createAndLinkProject(workspaceRoot?: vscode.Uri): Promise<void> {
-    const linked = await createAndLinkProject(
-      this.apiService,
-      this.configService,
-      workspaceRoot,
-    )
+    const linked = await linkProject(this.apiService, workspaceRoot)
     if (linked) {
       await this.refresh(linked)
       await this.statusBarManager.update()
@@ -264,7 +244,6 @@ export class CloudController {
 
   async unlinkProject(workspaceRoot?: vscode.Uri): Promise<void> {
     const unlinked = await unlinkProject(
-      this.configService,
       (uri) => this.getState(uri),
       workspaceRoot,
     )
