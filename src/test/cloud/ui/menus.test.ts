@@ -45,6 +45,7 @@ function createMenuHandler(
     unlinkProject: sinon.stub().resolves(),
     deploy: sinon.stub().resolves(),
     viewLogs: sinon.stub().resolves(),
+    setAppSlug: sinon.stub().resolves(),
   }
 
   const handler = new MenuHandler(

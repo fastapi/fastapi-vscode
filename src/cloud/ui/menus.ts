@@ -13,6 +13,7 @@ export interface MenuActions {
   unlinkProject: (uri: vscode.Uri) => Promise<void>
   deploy: (uri: vscode.Uri) => Promise<void>
   viewLogs: () => Promise<void>
+  setAppSlug: (appId: string, slug: string) => Promise<void>
 }
 
 /**
@@ -96,6 +97,8 @@ export class MenuHandler {
         }
       }
     }
+
+    if (app) await this.actions.setAppSlug(app.id, app.slug)
 
     const dashboardUrl =
       app && team

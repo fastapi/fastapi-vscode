@@ -56,6 +56,8 @@ export class CloudController {
         unlinkProject: (uri) => this.unlinkProject(uri),
         deploy: (uri) => this.deploy(uri),
         viewLogs: () => this.viewLogs(),
+        setAppSlug: (appId, slug) =>
+          this.statusBarManager.setAppSlug(appId, slug),
       },
       dashboardBaseUrl,
     )

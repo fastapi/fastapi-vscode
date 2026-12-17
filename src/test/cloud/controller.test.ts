@@ -301,7 +301,7 @@ suite("cloud/controller", () => {
       dispose(deps)
     })
 
-    test("showMenu uses active workspace context", async () => {
+    test("showMenu updates the status bar for the active workspace", async () => {
       const deps = createController()
       const workspace1 = vscode.Uri.file("/tmp/workspace1")
       const workspace2 = vscode.Uri.file("/tmp/workspace2")
@@ -322,7 +322,7 @@ suite("cloud/controller", () => {
       // workspace1 has app, workspace2 doesn't
       getConfigStub
         .withArgs(workspace1)
-        .resolves({ app_id: "a1", team_id: "t1", app_slug: testApp.slug })
+        .resolves({ app_id: "a1", team_id: "t1" })
       getConfigStub.withArgs(workspace2).resolves(null)
 
       const { resolve, run } = stubCloudCli()
@@ -332,8 +332,6 @@ suite("cloud/controller", () => {
       run
         .withArgs(sinon.match.any, ["teams", "get", testTeam.id])
         .resolves({ data: { team: testTeam } })
-
-      await deps.controller.initialize()
 
       // Active in workspace1 - shows app menu
       const editor1 = {
@@ -351,11 +349,15 @@ suite("cloud/controller", () => {
         .withArgs(editor1.document.uri)
         .returns(workspaceFolder1)
 
+      await deps.controller.initialize()
+      assert.strictEqual(deps.statusBar.text, "$(cloud) FastAPI Cloud")
+
       const quickPickStub = sinon.stub(vscode.window, "showQuickPick")
       quickPickStub.resolves(undefined)
 
       await deps.controller.showMenu()
 
+      assert.strictEqual(deps.statusBar.text, "$(cloud) test-app")
       sinon.assert.calledOnceWithExactly(resolve, workspace1)
       const firstCall = quickPickStub.firstCall.args[0] as any[]
       assert.ok(firstCall.some((item: any) => item.id === "open"))

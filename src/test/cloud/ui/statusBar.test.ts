@@ -80,18 +80,25 @@ suite("cloud/ui/statusBar", () => {
       assert.strictEqual(statusBarItem.text, "$(cloud) my-app")
     })
 
-    test("shows the Cloud label when the config has no app slug", async () => {
+    test("uses the fetched slug for the matching linked app", async () => {
       const statusBarItem = mockStatusBarItem()
-      const manager = new StatusBarManager(
-        statusBarItem,
-        async () => ({ app_id: "a1", team_id: "t1" }),
-        () => vscode.Uri.parse("file:///workspace"),
+      const getConfig = sinon.stub().resolves({ app_id: "a1", team_id: "t1" })
+      const manager = new StatusBarManager(statusBarItem, getConfig, () =>
+        vscode.Uri.parse("file:///workspace"),
       )
 
       sinon.stub(vscode.authentication, "getSession").resolves({} as any)
 
       await manager.update()
 
+      assert.strictEqual(statusBarItem.text, "$(cloud) FastAPI Cloud")
+
+      await manager.setAppSlug("a1", "my-app")
+      await manager.update()
+      assert.strictEqual(statusBarItem.text, "$(cloud) my-app")
+
+      getConfig.resolves({ app_id: "a2", team_id: "t1" })
+      await manager.update()
       assert.strictEqual(statusBarItem.text, "$(cloud) FastAPI Cloud")
     })
 

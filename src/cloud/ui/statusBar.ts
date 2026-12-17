@@ -9,6 +9,7 @@ const STATUS_SIGN_IN = "$(cloud) Sign into FastAPI Cloud"
 const STATUS_DEPLOY = "$(rocket) Deploy to FastAPI Cloud"
 
 export class StatusBarManager {
+  private readonly appSlugs = new Map<string, string>()
   private activeEditorListener?: vscode.Disposable
   private statusBarUpdateTimeout?: NodeJS.Timeout
   private latestUpdate = 0
@@ -38,6 +39,11 @@ export class StatusBarManager {
     }
   }
 
+  async setAppSlug(appId: string, slug: string): Promise<void> {
+    this.appSlugs.set(appId, slug)
+    await this.update()
+  }
+
   async update(): Promise<void> {
     const update = ++this.latestUpdate
     let text = STATUS_SIGN_IN
@@ -55,9 +61,12 @@ export class StatusBarManager {
         if (activeFolder && this.statusBarItem.text.includes("$(sync~spin)")) {
           return
         }
-        text = config?.app_id
-          ? `$(cloud) ${config.app_slug ?? "FastAPI Cloud"}`
-          : STATUS_DEPLOY
+        if (config?.app_id) {
+          const slug = this.appSlugs.get(config.app_id) ?? config.app_slug
+          text = slug ? `$(cloud) ${slug}` : STATUS_DEFAULT
+        } else {
+          text = STATUS_DEPLOY
+        }
       }
     } catch (err) {
       // Auth provider may not be ready yet
