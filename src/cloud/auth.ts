@@ -23,6 +23,8 @@ import { cloudCli } from "./cli"
 export const AUTH_PROVIDER_ID = "fastapi-vscode"
 export const NAME = "FastAPI Cloud"
 const AUTH_FILE_NAME = "auth.json"
+const SIGN_IN_FAILED_MESSAGE =
+  "Unable to sign in to FastAPI Cloud. Please try again."
 export const SESSION_ID = "fastapi-cloud-session"
 export const ACCOUNT_ID = "fastapi-cloud-account"
 export const REVOKE_FAILED_MESSAGE =
@@ -250,7 +252,7 @@ export class CloudAuthenticationProvider
       },
     )
     if (result.data?.authenticated !== true) {
-      throw new Error("Unable to sign in to FastAPI Cloud. Please try again.")
+      throw new Error(SIGN_IN_FAILED_MESSAGE)
     }
   }
 
@@ -258,19 +260,26 @@ export class CloudAuthenticationProvider
     const [existingSession] = await this.getSessions()
     if (existingSession) return existingSession
 
-    await this.signInWithCli()
+    try {
+      await this.signInWithCli()
 
-    const [session] = await this.getSessions()
-    if (!session) {
-      throw new Error("Unable to sign in to FastAPI Cloud. Please try again.")
+      const [session] = await this.getSessions()
+      if (!session) {
+        throw new Error(SIGN_IN_FAILED_MESSAGE)
+      }
+
+      window.showInformationMessage(
+        `Signed in to FastAPI Cloud as ${session.account.label}`,
+      )
+
+      this.fireSignIn(session)
+      return session
+    } catch (error) {
+      if (!(error instanceof CancellationError)) {
+        void window.showErrorMessage(SIGN_IN_FAILED_MESSAGE)
+      }
+      throw error
     }
-
-    window.showInformationMessage(
-      `Signed in to FastAPI Cloud as ${session.account.label}`,
-    )
-
-    this.fireSignIn(session)
-    return session
   }
 
   public async removeSession(sessionId: string): Promise<void> {

@@ -3,15 +3,7 @@ import { DEFAULT_BASE_URL, DEFAULT_DASHBOARD_URL } from "../env"
 import { getExtensionVersion } from "../extension"
 import { log } from "../utils/logger"
 import { AUTH_PROVIDER_ID } from "./auth"
-import type {
-  App,
-  Deployment,
-  ListResponse,
-  Team,
-  TeamAccess,
-  UploadInfo,
-  User,
-} from "./types"
+import type { App, Team, TeamAccess, User } from "./types"
 
 // Short, so signing out doesn't hang when FastAPI Cloud is slow.
 const LOGOUT_TIMEOUT_MS = 5000
@@ -130,11 +122,6 @@ export class ApiService {
     }
   }
 
-  async getTeams(): Promise<Team[]> {
-    const data = await this.request<ListResponse<Team>>("/teams")
-    return data.data
-  }
-
   async getTeam(teamId: string): Promise<Team> {
     return this.request<Team>(`/teams/${teamId}/`)
   }
@@ -143,44 +130,8 @@ export class ApiService {
     return this.request<TeamAccess>(`/teams/${teamId}/access`)
   }
 
-  async getApps(teamId: string): Promise<App[]> {
-    const data = await this.request<ListResponse<App>>(
-      `/apps/?team_id=${teamId}`,
-    )
-    return data.data
-  }
-
   async getApp(appId: string): Promise<App> {
     return this.request<App>(`/apps/${appId}`)
-  }
-
-  async createApp(teamId: string, name: string): Promise<App> {
-    return this.request<App>("/apps/", {
-      method: "POST",
-      body: JSON.stringify({ team_id: teamId, name }),
-    })
-  }
-
-  async createDeployment(appId: string): Promise<Deployment> {
-    return this.request<Deployment>(`/apps/${appId}/deployments/`, {
-      method: "POST",
-    })
-  }
-
-  async getUploadUrl(deploymentId: string): Promise<UploadInfo> {
-    return this.request<UploadInfo>(`/deployments/${deploymentId}/upload`, {
-      method: "POST",
-    })
-  }
-
-  async completeUpload(deploymentId: string): Promise<void> {
-    await this.request<void>(`/deployments/${deploymentId}/upload-complete`, {
-      method: "POST",
-    })
-  }
-
-  async getDeployment(deploymentId: string): Promise<Deployment> {
-    return this.request<Deployment>(`/deployments/${deploymentId}`)
   }
 
   async getAppLogs(options: {

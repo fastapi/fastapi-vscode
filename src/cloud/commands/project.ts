@@ -3,13 +3,11 @@ import {
   trackCloudProjectLinked,
   trackCloudProjectUnlinked,
 } from "../../utils/telemetry"
-import type { ApiService } from "../api"
 import { cloudCli } from "../cli"
 import type { WorkspaceState } from "../types"
 import { pickExistingApp, pickTeam, pickWorkspaceFolder } from "../ui/pickers"
 
 export async function linkProject(
-  apiService: ApiService,
   workspaceRoot?: vscode.Uri,
 ): Promise<vscode.Uri | null> {
   const targetFolder =
@@ -20,10 +18,10 @@ export async function linkProject(
   const command = await cloudCli.resolveCloudCli(targetFolder)
   if (!command) return null
 
-  const team = await pickTeam(apiService)
+  const team = await pickTeam(command)
   if (!team) return null
 
-  const app = await pickExistingApp(apiService, team)
+  const app = await pickExistingApp(command, team)
   if (!app) return null
 
   await cloudCli.runCloudCliJson(command, [

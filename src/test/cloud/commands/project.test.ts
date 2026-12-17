@@ -1,7 +1,6 @@
 import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
-import { ApiService } from "../../../cloud/api"
 import { linkProject, unlinkProject } from "../../../cloud/commands/project"
 import type { App, Team, WorkspaceState } from "../../../cloud/types"
 import { stubCloudCli } from "../../testUtils"
@@ -21,12 +20,6 @@ const testApp2: App = {
 }
 
 suite("cloud/commands/project", () => {
-  let apiService: ApiService
-
-  setup(() => {
-    apiService = new ApiService()
-  })
-
   teardown(() => sinon.restore())
 
   suite("linkProject", () => {
@@ -38,7 +31,7 @@ suite("cloud/commands/project", () => {
 
       const errorStub = sinon.stub(vscode.window, "showErrorMessage")
 
-      await linkProject(apiService)
+      await linkProject()
 
       assert.ok(errorStub.calledOnceWith("No workspace folder open"))
     })
@@ -52,9 +45,6 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      sinon.stub(apiService, "getTeams").resolves([testTeam])
-      sinon.stub(apiService, "getApps").resolves([testApp])
-
       sinon.stub(vscode.window, "showQuickPick").resolves({
         label: testApp.slug,
         description: testApp.url,
@@ -62,15 +52,21 @@ suite("cloud/commands/project", () => {
       } as any)
 
       const { resolve, run } = stubCloudCli()
+      run
+        .withArgs(sinon.match.any, ["teams", "list"])
+        .resolves({ data: { teams: [testTeam] } })
+      run
+        .withArgs(sinon.match.any, ["apps", "list", "--team-id", testTeam.id])
+        .resolves({ data: { apps: [testApp] } })
       sinon
         .stub(vscode.window, "showInformationMessage")
         .resolves(undefined as any)
 
-      const result = await linkProject(apiService, workspaceRoot)
+      const result = await linkProject(workspaceRoot)
 
       sinon.assert.calledOnceWithExactly(resolve, workspaceRoot)
-      sinon.assert.calledOnceWithExactly(
-        run,
+      sinon.assert.calledWithExactly(
+        run.lastCall,
         sinon.match({ cwd: workspaceRoot.fsPath }),
         ["apps", "link", "--app-id", testApp.id, "--force"],
       )
@@ -86,15 +82,17 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      sinon
-        .stub(apiService, "getTeams")
-        .resolves([testTeam, { id: "t2", name: "Team 2", slug: "team-2" }])
       sinon.stub(vscode.window, "showQuickPick").resolves(undefined)
 
       const { run } = stubCloudCli()
-      const result = await linkProject(apiService, workspaceRoot)
+      run.withArgs(sinon.match.any, ["teams", "list"]).resolves({
+        data: {
+          teams: [testTeam, { id: "t2", name: "Team 2", slug: "team-2" }],
+        },
+      })
+      const result = await linkProject(workspaceRoot)
 
-      sinon.assert.notCalled(run)
+      sinon.assert.calledOnce(run)
       assert.strictEqual(result, null)
     })
 
@@ -107,14 +105,18 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      sinon.stub(apiService, "getTeams").resolves([testTeam])
-      sinon.stub(apiService, "getApps").resolves([testApp])
       sinon.stub(vscode.window, "showQuickPick").resolves(undefined)
 
       const { run } = stubCloudCli()
-      const result = await linkProject(apiService, workspaceRoot)
+      run
+        .withArgs(sinon.match.any, ["teams", "list"])
+        .resolves({ data: { teams: [testTeam] } })
+      run
+        .withArgs(sinon.match.any, ["apps", "list", "--team-id", testTeam.id])
+        .resolves({ data: { apps: [testApp] } })
+      const result = await linkProject(workspaceRoot)
 
-      sinon.assert.notCalled(run)
+      sinon.assert.calledTwice(run)
       assert.strictEqual(result, null)
     })
   })

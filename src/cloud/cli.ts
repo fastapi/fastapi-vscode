@@ -3,10 +3,15 @@ import { minimumCloudCliVersion as minimum } from "../../package.json"
 import { getCloudCliConfigDir } from "../env"
 import { ui } from "./ui/dialogs"
 
-interface CloudCliCommand {
+export interface CloudCliCommand {
   executable: string
   args: string[]
   cwd?: string
+}
+
+interface CloudCliOptions {
+  timeout?: number
+  signal?: AbortSignal
 }
 
 function hasCloudCliHost() {
@@ -16,21 +21,26 @@ function hasCloudCliHost() {
 async function runCloudCli(
   { executable, args, cwd }: CloudCliCommand,
   commandArgs: string[],
-  { timeout = 10_000, signal }: { timeout?: number; signal?: AbortSignal } = {},
+  { timeout = 10_000, signal }: CloudCliOptions = {},
 ) {
   // The browser extension host can't load Node modules.
   const { execFile } = await import("node:child_process")
   const { promisify, stripVTControlCharacters } = await import("node:util")
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    FASTAPI_CLOUD_CLI_CONFIG_DIR: await getCloudCliConfigDir(),
+  }
+  if (commandArgs[0] === "deploy") {
+    // Deploy prefers an inherited CI token over the VS Code user's session.
+    delete env.FASTAPI_CLOUD_TOKEN
+  }
 
   const { stdout } = await promisify(execFile)(
     executable,
     [...args, ...commandArgs],
     {
       cwd,
-      env: {
-        ...process.env,
-        FASTAPI_CLOUD_CLI_CONFIG_DIR: await getCloudCliConfigDir(),
-      },
+      env,
       signal,
       timeout,
       windowsHide: true,
@@ -46,35 +56,24 @@ function readCliVersionOutput(command: CloudCliCommand) {
 async function runCloudCliJson<T>(
   command: CloudCliCommand,
   args: string[],
-  options?: { timeout?: number; signal?: AbortSignal },
+  options?: CloudCliOptions,
 ): Promise<{ data?: T }> {
   try {
     return JSON.parse(await runCloudCli(command, [...args, "--json"], options))
   } catch (error) {
     if (options?.signal?.aborted) throw new vscode.CancellationError()
-    // Subprocess errors can contain credentials. Only use known error codes.
-    let code: string | undefined
+    // Read the user-facing error from the CLI's JSON output.
+    let cliError: { code?: string; hint?: string; message?: string } | undefined
     const stdout = (error as { stdout?: string } | undefined)?.stdout
     if (typeof stdout === "string") {
       try {
-        code = JSON.parse(stdout).error?.code
+        cliError = JSON.parse(stdout).error
       } catch {}
     }
-    switch (code) {
-      case "cancelled":
-        throw new vscode.CancellationError()
-      case "network_error":
-        throw new Error(
-          "Unable to connect to FastAPI Cloud. Please check your network connection and try again.",
-        )
-      case "permission_denied":
-        throw new Error("FastAPI Cloud denied this request.")
-      case "not_linked":
-        throw new Error("No FastAPI Cloud app is linked to this folder.")
-      case "timeout":
-        throw new Error(
-          "The FastAPI Cloud request timed out. Please try again.",
-        )
+    if (cliError?.code === "cancelled") throw new vscode.CancellationError()
+    if (typeof cliError?.message === "string" && cliError.message) {
+      const hint = typeof cliError.hint === "string" ? cliError.hint : ""
+      throw new Error(hint ? `${cliError.message}\n${hint}` : cliError.message)
     }
     throw new Error("The FastAPI Cloud CLI command failed. Please try again.")
   }
