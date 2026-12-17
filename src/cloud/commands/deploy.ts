@@ -13,14 +13,12 @@ export interface DeployContext {
   statusBarItem: vscode.StatusBarItem
 }
 
-export async function deploy(
-  context: DeployContext,
-): Promise<string | undefined> {
+export async function deploy(context: DeployContext): Promise<void> {
   const { workspaceRoot, configService, statusBarItem } = context
 
   if (!workspaceRoot) {
     ui.showErrorMessage("No workspace folder open")
-    return undefined
+    return
   }
 
   const session = await vscode.authentication.getSession(AUTH_PROVIDER_ID, [], {
@@ -34,16 +32,16 @@ export async function deploy(
     if (result === "Sign In") {
       vscode.commands.executeCommand("fastapi-vscode.signIn")
     }
-    return undefined
+    return
   }
 
   const command = await cloudCli.resolveCloudCli(workspaceRoot)
-  if (!command) return undefined
+  if (!command) return
 
   let config = await configService.getConfig(workspaceRoot)
   if (!config?.app_id) {
     const team = await pickTeam(command)
-    if (!team) return undefined
+    if (!team) return
 
     const choice = await ui.showQuickPick(
       [
@@ -60,7 +58,7 @@ export async function deploy(
       ],
       { placeHolder: "Set up FastAPI Cloud" },
     )
-    if (!choice) return undefined
+    if (!choice) return
 
     const app =
       choice.id === "create"
@@ -70,7 +68,7 @@ export async function deploy(
             workspaceRoot.path.split("/").pop() || "my-app",
           )
         : await pickExistingApp(command, team)
-    if (!app) return undefined
+    if (!app) return
 
     config = { app_id: app.id, team_id: team.id, app_slug: app.slug }
     await configService.writeConfig(workspaceRoot, config)
@@ -101,12 +99,10 @@ export async function deploy(
         }
       })
       .catch(() => log("Could not handle the upload completion notification."))
-    return appId
   } catch (error) {
     statusBarItem.text = "$(cloud) Deploy failed"
     void ui.showErrorMessage(
       `Deploy failed: ${error instanceof Error ? error.message : "Unknown error"}`,
     )
-    return undefined
   }
 }

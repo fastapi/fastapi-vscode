@@ -20,25 +20,32 @@ const CONFIG_DIR = ".fastapicloud"
 const CONFIG_FILE = "cloud.json"
 
 export class ConfigService {
-  private fileWatcher?: vscode.FileSystemWatcher
+  private fileWatchers = new Map<string, vscode.FileSystemWatcher>()
 
-  private _onConfigStateChanged = new vscode.EventEmitter<Config | null>()
+  private _onConfigStateChanged = new vscode.EventEmitter<void>()
   readonly onConfigStateChanged = this._onConfigStateChanged.event
 
   startWatching(workspaceRoot: vscode.Uri) {
+    const key = workspaceRoot.toString()
+    if (this.fileWatchers.has(key)) return
+
     // Watch the directory - catches both file changes and directory deletion
     const pattern = new vscode.RelativePattern(
       workspaceRoot,
       `${CONFIG_DIR}/**`,
     )
-    this.fileWatcher = vscode.workspace.createFileSystemWatcher(pattern)
-    const fireConfig = async () => {
-      const config = await this.getConfig(workspaceRoot)
-      this._onConfigStateChanged.fire(config)
-    }
-    this.fileWatcher.onDidChange(fireConfig)
-    this.fileWatcher.onDidCreate(fireConfig)
-    this.fileWatcher.onDidDelete(fireConfig)
+    const watcher = vscode.workspace.createFileSystemWatcher(pattern)
+    this.fileWatchers.set(key, watcher)
+    const fireChange = () => this._onConfigStateChanged.fire()
+    watcher.onDidChange(fireChange)
+    watcher.onDidCreate(fireChange)
+    watcher.onDidDelete(fireChange)
+  }
+
+  stopWatching(workspaceRoot: vscode.Uri) {
+    const key = workspaceRoot.toString()
+    this.fileWatchers.get(key)?.dispose()
+    this.fileWatchers.delete(key)
   }
 
   async getConfig(workspaceRoot: vscode.Uri): Promise<Config | null> {
@@ -80,7 +87,8 @@ export class ConfigService {
   }
 
   dispose() {
-    this.fileWatcher?.dispose()
+    for (const watcher of this.fileWatchers.values()) watcher.dispose()
+    this.fileWatchers.clear()
     this._onConfigStateChanged.dispose()
   }
 }

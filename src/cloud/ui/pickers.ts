@@ -8,7 +8,7 @@ import { ui } from "./dialogs"
  */
 export async function pickWorkspaceFolder(
   placeHolder: string,
-  filter?: (uri: vscode.Uri) => boolean,
+  filter?: (uri: vscode.Uri) => boolean | Promise<boolean>,
 ): Promise<vscode.Uri | null> {
   const workspaceFolders = vscode.workspace.workspaceFolders
 
@@ -17,9 +17,13 @@ export async function pickWorkspaceFolder(
     return null
   }
 
-  const filteredFolders = filter
-    ? workspaceFolders.filter((folder) => filter(folder.uri))
-    : workspaceFolders
+  let filteredFolders = workspaceFolders
+  if (filter) {
+    const matches = await Promise.all(
+      workspaceFolders.map(({ uri }) => filter(uri)),
+    )
+    filteredFolders = workspaceFolders.filter((_, index) => matches[index])
+  }
 
   if (filteredFolders.length === 0) {
     return null

@@ -4,7 +4,7 @@ import {
   trackCloudProjectUnlinked,
 } from "../../utils/telemetry"
 import { cloudCli } from "../cli"
-import type { WorkspaceState } from "../types"
+import type { Config } from "../types"
 import { pickExistingApp, pickTeam, pickWorkspaceFolder } from "../ui/pickers"
 
 export async function linkProject(
@@ -37,19 +37,18 @@ export async function linkProject(
 }
 
 export async function unlinkProject(
-  getState: (uri: vscode.Uri) => WorkspaceState,
+  getConfig: (uri: vscode.Uri) => Promise<Config | null>,
   workspaceRoot?: vscode.Uri,
 ): Promise<vscode.Uri | null> {
   const targetFolder =
     workspaceRoot ??
-    (await pickWorkspaceFolder("Select workspace folder to unlink", (uri) => {
-      const state = getState(uri)
-      return state.status !== "not_configured"
-    }))
+    (await pickWorkspaceFolder(
+      "Select workspace folder to unlink",
+      async (uri) => Boolean((await getConfig(uri))?.app_id),
+    ))
   if (!targetFolder) return null
 
-  const state = getState(targetFolder)
-  const label = state.status === "linked" ? state.app.slug : "this app"
+  const label = (await getConfig(targetFolder))?.app_slug ?? "this app"
 
   const confirm = await vscode.window.showWarningMessage(
     `Unlink "${label}" from this project?`,

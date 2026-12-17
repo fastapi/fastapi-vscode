@@ -2,7 +2,7 @@ import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
 import { linkProject, unlinkProject } from "../../../cloud/commands/project"
-import type { App, Team, WorkspaceState } from "../../../cloud/types"
+import type { App, Team } from "../../../cloud/types"
 import { stubCloudCli } from "../../testUtils"
 
 const testTeam: Team = { id: "t1", name: "Test Team", slug: "test-team" }
@@ -129,9 +129,9 @@ suite("cloud/commands/project", () => {
       })
 
       const errorStub = sinon.stub(vscode.window, "showErrorMessage")
-      const getState = () => ({ status: "not_configured" }) as WorkspaceState
+      const getConfig = async () => null
 
-      await unlinkProject(getState)
+      await unlinkProject(getConfig)
 
       assert.ok(errorStub.calledOnceWith("No workspace folder open"))
     })
@@ -145,12 +145,15 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      const getState = () =>
-        ({ status: "linked", app: testApp, team: testTeam }) as WorkspaceState
+      const getConfig = async () => ({
+        app_id: testApp.id,
+        team_id: testTeam.id,
+        app_slug: testApp.slug,
+      })
 
       sinon.stub(vscode.window, "showWarningMessage").resolves("Unlink" as any)
       const { resolve, run } = stubCloudCli()
-      const result = await unlinkProject(getState, workspaceRoot)
+      const result = await unlinkProject(getConfig, workspaceRoot)
 
       sinon.assert.calledOnceWithExactly(resolve, workspaceRoot)
       sinon.assert.calledOnceWithExactly(
@@ -163,14 +166,14 @@ suite("cloud/commands/project", () => {
 
     test("shows a failed unlink without reporting success", async () => {
       const workspaceRoot = vscode.Uri.file("/tmp/test")
-      const getState = (): WorkspaceState => ({ status: "not_configured" })
+      const getConfig = async () => null
       sinon.stub(vscode.window, "showWarningMessage").resolves("Unlink" as any)
       const { run } = stubCloudCli()
       const reason = "No FastAPI Cloud app is linked to this folder."
       run.rejects(new Error(reason))
       const showError = sinon.stub(vscode.window, "showErrorMessage").resolves()
 
-      assert.strictEqual(await unlinkProject(getState, workspaceRoot), null)
+      assert.strictEqual(await unlinkProject(getConfig, workspaceRoot), null)
       assert.deepStrictEqual(showError.args, [
         [`Failed to unlink app: ${reason}`],
       ])
@@ -185,12 +188,15 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      const getState = () =>
-        ({ status: "linked", app: testApp, team: testTeam }) as WorkspaceState
+      const getConfig = async () => ({
+        app_id: testApp.id,
+        team_id: testTeam.id,
+        app_slug: testApp.slug,
+      })
 
       sinon.stub(vscode.window, "showWarningMessage").resolves(undefined as any)
       const { resolve, run } = stubCloudCli()
-      const result = await unlinkProject(getState, workspaceRoot)
+      const result = await unlinkProject(getConfig, workspaceRoot)
 
       sinon.assert.notCalled(resolve)
       sinon.assert.notCalled(run)
@@ -210,14 +216,22 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      const getState = (uri: vscode.Uri): WorkspaceState => {
+      const getConfig = async (uri: vscode.Uri) => {
         if (uri.toString() === workspace1.toString()) {
-          return { status: "linked", app: testApp, team: testTeam }
+          return {
+            app_id: testApp.id,
+            team_id: testTeam.id,
+            app_slug: testApp.slug,
+          }
         }
         if (uri.toString() === workspace2.toString()) {
-          return { status: "linked", app: testApp2, team: testTeam }
+          return {
+            app_id: testApp2.id,
+            team_id: testTeam.id,
+            app_slug: testApp2.slug,
+          }
         }
-        return { status: "not_configured" }
+        return null
       }
 
       const quickPickStub = sinon.stub(vscode.window, "showQuickPick")
@@ -226,7 +240,7 @@ suite("cloud/commands/project", () => {
       sinon.stub(vscode.window, "showWarningMessage").resolves("Unlink" as any)
       const { resolve } = stubCloudCli()
 
-      await unlinkProject(getState)
+      await unlinkProject(getConfig)
 
       // Verify picker was called with only workspace1 and workspace2
       assert.ok(quickPickStub.calledOnce)
@@ -238,7 +252,7 @@ suite("cloud/commands/project", () => {
       sinon.assert.calledOnceWithExactly(resolve, workspace2)
     })
 
-    test("uses 'this app' label when state is not linked", async () => {
+    test("uses 'this app' label when config has no slug", async () => {
       const workspaceRoot = vscode.Uri.file("/tmp/test")
       const workspaceFolder = { uri: workspaceRoot, name: "test", index: 0 }
 
@@ -247,15 +261,17 @@ suite("cloud/commands/project", () => {
         configurable: true,
       })
 
-      const getState = () =>
-        ({ status: "not_found", warningShown: true }) as WorkspaceState
+      const getConfig = async () => ({
+        app_id: testApp.id,
+        team_id: testTeam.id,
+      })
 
       const warningStub = sinon
         .stub(vscode.window, "showWarningMessage")
         .resolves("Unlink" as any)
       stubCloudCli()
 
-      await unlinkProject(getState, workspaceRoot)
+      await unlinkProject(getConfig, workspaceRoot)
 
       assert.ok(warningStub.calledOnce)
       assert.ok(warningStub.firstCall.args[0].includes("this app"))

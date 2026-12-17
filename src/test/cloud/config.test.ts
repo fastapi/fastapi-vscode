@@ -106,22 +106,33 @@ suite("cloud/config", () => {
   })
 
   suite("dispose", () => {
-    test("disposes file watcher", () => {
-      const mockWatcher = {
+    test("disposes watchers when their folder or the service is removed", () => {
+      const createWatcher = () => ({
         onDidChange: sinon.stub(),
         onDidCreate: sinon.stub(),
         onDidDelete: sinon.stub(),
         dispose: sinon.stub(),
-      }
+      })
+      const first = createWatcher()
+      const second = createWatcher()
+      const anotherRoot = vscode.Uri.file("/another-workspace")
 
-      sinon
-        .stub(vscode.workspace, "createFileSystemWatcher")
-        .returns(mockWatcher as unknown as vscode.FileSystemWatcher)
+      const watch = sinon.stub(vscode.workspace, "createFileSystemWatcher")
+      watch.onFirstCall().returns(first as unknown as vscode.FileSystemWatcher)
+      watch
+        .onSecondCall()
+        .returns(second as unknown as vscode.FileSystemWatcher)
 
       config.startWatching(workspaceRoot)
+      config.startWatching(anotherRoot)
+      config.stopWatching(workspaceRoot)
+      sinon.assert.calledOnce(first.dispose)
+      sinon.assert.notCalled(second.dispose)
+
       config.dispose()
 
-      assert.ok(mockWatcher.dispose.calledOnce)
+      sinon.assert.calledOnce(first.dispose)
+      sinon.assert.calledOnce(second.dispose)
     })
   })
 })

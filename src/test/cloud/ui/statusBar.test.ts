@@ -18,7 +18,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -33,7 +33,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -51,7 +51,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => vscode.Uri.parse("file:///workspace"),
       )
 
@@ -69,16 +69,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({
-          status: "linked",
-          app: {
-            id: "a1",
-            slug: "my-app",
-            url: "https://myapp.com",
-            team_id: "t1",
-          },
-          team: {} as any,
-        }),
+        async () => ({ app_id: "a1", team_id: "t1", app_slug: "my-app" }),
         () => vscode.Uri.parse("file:///workspace"),
       )
 
@@ -89,11 +80,11 @@ suite("cloud/ui/statusBar", () => {
       assert.strictEqual(statusBarItem.text, "$(cloud) my-app")
     })
 
-    test("shows warning on bad link", async () => {
+    test("shows the Cloud label when the config has no app slug", async () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_found", warningShown: false }),
+        async () => ({ app_id: "a1", team_id: "t1" }),
         () => vscode.Uri.parse("file:///workspace"),
       )
 
@@ -101,14 +92,41 @@ suite("cloud/ui/statusBar", () => {
 
       await manager.update()
 
-      assert.strictEqual(statusBarItem.text, "$(warning) FastAPI Cloud")
+      assert.strictEqual(statusBarItem.text, "$(cloud) FastAPI Cloud")
+    })
+
+    test("keeps the sign-in label if an older config read finishes after sign-out", async () => {
+      const statusBarItem = mockStatusBarItem()
+      const config = { app_id: "a1", team_id: "t1", app_slug: "my-app" }
+      let finishRead!: (value: typeof config) => void
+      const pendingConfig = new Promise<typeof config>((resolve) => {
+        finishRead = resolve
+      })
+      const getConfig = sinon.stub().returns(pendingConfig)
+      const workspaceRoot = vscode.Uri.parse("file:///workspace")
+      const manager = new StatusBarManager(
+        statusBarItem,
+        getConfig,
+        () => workspaceRoot,
+      )
+      const getSession = sinon.stub(vscode.authentication, "getSession")
+      getSession.onFirstCall().resolves({} as vscode.AuthenticationSession)
+      getSession.onSecondCall().resolves(undefined)
+
+      const signedInUpdate = manager.update()
+      await manager.update()
+      sinon.assert.calledOnce(getConfig)
+      finishRead(config)
+      await signedInUpdate
+
+      assert.strictEqual(statusBarItem.text, "$(cloud) Sign into FastAPI Cloud")
     })
 
     test("shows sign in on error", async () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -127,7 +145,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -149,7 +167,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -171,7 +189,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -219,7 +237,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 
@@ -239,7 +257,7 @@ suite("cloud/ui/statusBar", () => {
       const statusBarItem = mockStatusBarItem()
       const manager = new StatusBarManager(
         statusBarItem,
-        () => ({ status: "not_configured" }),
+        async () => null,
         () => null,
       )
 

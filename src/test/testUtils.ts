@@ -200,11 +200,6 @@ export function mockApiService(
   const stub = sinon.createStubInstance(ApiService)
   Object.assign(stub, {
     baseUrl: "https://api.fastapicloud.com/api/v1",
-    dashboardUrl: "https://dashboard.fastapicloud.com",
-  })
-
-  stub.getDashboardUrl.callsFake((teamSlug: string, appSlug: string) => {
-    return `https://dashboard.fastapicloud.com/${teamSlug}/apps/${appSlug}/general`
   })
 
   stub.getUser.resolves(null)

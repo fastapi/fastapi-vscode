@@ -3,6 +3,15 @@ import { minimumCloudCliVersion as minimum } from "../../package.json"
 import { getCloudCliConfigDir } from "../env"
 import { ui } from "./ui/dialogs"
 
+export class CloudCliError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message)
+  }
+}
+
 export interface CloudCliCommand {
   executable: string
   args: string[]
@@ -73,7 +82,10 @@ async function runCloudCliJson<T>(
     if (cliError?.code === "cancelled") throw new vscode.CancellationError()
     if (typeof cliError?.message === "string" && cliError.message) {
       const hint = typeof cliError.hint === "string" ? cliError.hint : ""
-      throw new Error(hint ? `${cliError.message}\n${hint}` : cliError.message)
+      throw new CloudCliError(
+        hint ? `${cliError.message}\n${hint}` : cliError.message,
+        cliError.code,
+      )
     }
     throw new Error("The FastAPI Cloud CLI command failed. Please try again.")
   }

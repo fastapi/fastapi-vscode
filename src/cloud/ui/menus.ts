@@ -3,9 +3,9 @@ import {
   trackCloudAppOpened,
   trackCloudDashboardOpened,
 } from "../../utils/telemetry"
-import type { ApiService } from "../api"
 import { AUTH_PROVIDER_ID } from "../auth"
-import type { WorkspaceState } from "../types"
+import { CloudCliError, cloudCli } from "../cli"
+import type { App, Config, Team } from "../types"
 import { ui } from "./dialogs"
 
 export interface MenuActions {
@@ -21,10 +21,10 @@ export interface MenuActions {
  */
 export class MenuHandler {
   constructor(
-    private getState: (uri: vscode.Uri) => WorkspaceState,
+    private getConfig: (uri: vscode.Uri) => Promise<Config | null>,
     private getActiveWorkspaceFolder: () => vscode.Uri | null,
     private actions: MenuActions,
-    private apiService: ApiService,
+    private dashboardBaseUrl: string,
   ) {}
 
   async showMenu(): Promise<void> {
@@ -46,27 +46,61 @@ export class MenuHandler {
       return
     }
 
-    const state = this.getState(activeFolder)
-
-    switch (state.status) {
-      case "not_configured":
-      case "not_found":
-      case "error":
-        // Deploy handles the create/link flow if needed
-        await this.actions.deploy(activeFolder)
-        break
-      case "linked":
-        await this.showAppMenu(activeFolder)
-        break
+    const config = await this.getConfig(activeFolder)
+    if (!config?.app_id) {
+      await this.actions.deploy(activeFolder)
+      return
     }
+    await this.showAppMenu(activeFolder, config)
   }
 
-  private async showAppMenu(workspaceRoot: vscode.Uri): Promise<void> {
-    const state = this.getState(workspaceRoot)
-    if (state.status !== "linked") return
+  private async showAppMenu(
+    workspaceRoot: vscode.Uri,
+    config: Config,
+  ): Promise<void> {
+    let app: App | undefined
+    let team: Team | undefined
+    const command = await cloudCli.resolveCloudCli(workspaceRoot)
+    if (command) {
+      try {
+        const [appResult, teamResult] = await Promise.all([
+          cloudCli.runCloudCliJson<{ app: App }>(command, [
+            "apps",
+            "get",
+            config.app_id,
+          ]),
+          cloudCli.runCloudCliJson<{ team: Team }>(command, [
+            "teams",
+            "get",
+            config.team_id,
+          ]),
+        ])
+        app = appResult.data?.app
+        team = teamResult.data?.team
+      } catch (error) {
+        if (error instanceof CloudCliError && error.code === "not_found") {
+          const action = await vscode.window.showWarningMessage(
+            error.message,
+            "Unlink",
+          )
+          if (action === "Unlink") {
+            await this.actions.unlinkProject(workspaceRoot)
+            return
+          }
+        } else {
+          void ui.showErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Could not load app details.",
+          )
+        }
+      }
+    }
 
-    const { app, team } = state
-    const dashboardUrl = this.apiService.getDashboardUrl(team.slug, app.slug)
+    const dashboardUrl =
+      app && team
+        ? `${this.dashboardBaseUrl}/${team.slug}/apps/${app.slug}/general`
+        : undefined
     const items = [
       {
         label: "$(rocket) Deploy App",
@@ -78,21 +112,25 @@ export class MenuHandler {
         description: "View and stream application logs",
         id: "viewLogs",
       },
-      {
+    ]
+    if (app?.url) {
+      items.push({
         label: "$(globe) Open App",
         description: app.url,
         id: "open",
-      },
-      {
+      })
+    }
+    if (dashboardUrl) {
+      items.push({
         label: "$(link-external) Dashboard",
         description: dashboardUrl,
         id: "dashboard",
-      },
-      { label: "$(ellipsis) More", id: "more" },
-    ]
+      })
+    }
+    items.push({ label: "$(ellipsis) More", description: "", id: "more" })
 
     const selected = await ui.showQuickPick(items, {
-      placeHolder: app.slug,
+      placeHolder: app?.slug ?? config.app_slug ?? "FastAPI Cloud",
     })
 
     if (selected) {
@@ -104,11 +142,13 @@ export class MenuHandler {
           await this.actions.viewLogs()
           break
         case "open":
-          vscode.env.openExternal(vscode.Uri.parse(app.url))
-          trackCloudAppOpened(app.slug)
+          if (app?.url) {
+            vscode.env.openExternal(vscode.Uri.parse(app.url))
+            trackCloudAppOpened(app.slug)
+          }
           break
         case "dashboard":
-          if (dashboardUrl) {
+          if (dashboardUrl && app) {
             vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
             trackCloudDashboardOpened(app.slug)
           }

@@ -1,21 +1,21 @@
 import * as vscode from "vscode"
 import { log } from "../../utils/logger"
 import { AUTH_PROVIDER_ID } from "../auth"
-import type { WorkspaceState } from "../types"
+import type { Config } from "../types"
 
 const STATUS_BAR_UPDATE_DEBOUNCE_MS = 100
 const STATUS_DEFAULT = "$(cloud) FastAPI Cloud"
 const STATUS_SIGN_IN = "$(cloud) Sign into FastAPI Cloud"
 const STATUS_DEPLOY = "$(rocket) Deploy to FastAPI Cloud"
-const STATUS_WARNING = "$(warning) FastAPI Cloud"
 
 export class StatusBarManager {
   private activeEditorListener?: vscode.Disposable
   private statusBarUpdateTimeout?: NodeJS.Timeout
+  private latestUpdate = 0
 
   constructor(
     private statusBarItem: vscode.StatusBarItem,
-    private getState: (uri: vscode.Uri) => WorkspaceState,
+    private getConfig: (uri: vscode.Uri) => Promise<Config | null>,
     private getActiveWorkspaceFolder: () => vscode.Uri | null,
   ) {}
 
@@ -39,6 +39,8 @@ export class StatusBarManager {
   }
 
   async update(): Promise<void> {
+    const update = ++this.latestUpdate
+    let text = STATUS_SIGN_IN
     try {
       const session = await vscode.authentication.getSession(
         AUTH_PROVIDER_ID,
@@ -46,43 +48,26 @@ export class StatusBarManager {
         { silent: true },
       )
 
-      if (!session) {
-        this.statusBarItem.text = STATUS_SIGN_IN
-        return
-      }
+      if (session) {
+        const activeFolder = this.getActiveWorkspaceFolder()
+        const config = activeFolder && (await this.getConfig(activeFolder))
 
-      const activeFolder = this.getActiveWorkspaceFolder()
-      if (!activeFolder) {
-        this.statusBarItem.text = STATUS_DEPLOY
-        return
-      }
-
-      const state = this.getState(activeFolder)
-
-      if (this.statusBarItem.text.includes("$(sync~spin)")) {
-        return
-      }
-
-      switch (state.status) {
-        case "not_configured":
-        case "error":
-          this.statusBarItem.text = STATUS_DEPLOY
-          break
-        case "linked":
-          this.statusBarItem.text = `$(cloud) ${state.app.slug}`
-          break
-        case "not_found":
-          this.statusBarItem.text = STATUS_WARNING
-          break
+        if (activeFolder && this.statusBarItem.text.includes("$(sync~spin)")) {
+          return
+        }
+        text = config?.app_id
+          ? `$(cloud) ${config.app_slug ?? "FastAPI Cloud"}`
+          : STATUS_DEPLOY
       }
     } catch (err) {
       // Auth provider may not be ready yet
       log(`Failed to update status bar: ${err}`)
-      this.statusBarItem.text = STATUS_SIGN_IN
     }
+    if (update === this.latestUpdate) this.statusBarItem.text = text
   }
 
   dispose(): void {
+    this.latestUpdate++
     this.activeEditorListener?.dispose()
     if (this.statusBarUpdateTimeout) {
       clearTimeout(this.statusBarUpdateTimeout)
