@@ -7,9 +7,9 @@ const STATUS_BAR_UPDATE_DEBOUNCE_MS = 100
 const STATUS_DEFAULT = "$(cloud) FastAPI Cloud"
 const STATUS_SIGN_IN = "$(cloud) Sign into FastAPI Cloud"
 const STATUS_DEPLOY = "$(rocket) Deploy to FastAPI Cloud"
+const APP_SLUG_KEY_PREFIX = "cloud.appSlug."
 
 export class StatusBarManager {
-  private readonly appSlugs = new Map<string, string>()
   private activeEditorListener?: vscode.Disposable
   private statusBarUpdateTimeout?: NodeJS.Timeout
   private latestUpdate = 0
@@ -18,6 +18,7 @@ export class StatusBarManager {
     private statusBarItem: vscode.StatusBarItem,
     private getConfig: (uri: vscode.Uri) => Promise<Config | null>,
     private getActiveWorkspaceFolder: () => vscode.Uri | null,
+    private readonly workspaceState: vscode.Memento,
   ) {}
 
   show(): void {
@@ -40,7 +41,14 @@ export class StatusBarManager {
   }
 
   async setAppSlug(appId: string, slug: string): Promise<void> {
-    this.appSlugs.set(appId, slug)
+    const key = APP_SLUG_KEY_PREFIX + appId
+    try {
+      if (this.workspaceState.get<string>(key) !== slug) {
+        await this.workspaceState.update(key, slug)
+      }
+    } catch (error) {
+      log(`Failed to save the Cloud app name: ${error}`)
+    }
     await this.update()
   }
 
@@ -62,7 +70,8 @@ export class StatusBarManager {
           return
         }
         if (config?.app_id) {
-          const slug = this.appSlugs.get(config.app_id) ?? config.app_slug
+          const key = APP_SLUG_KEY_PREFIX + config.app_id
+          const slug = this.workspaceState.get<string>(key) ?? config.app_slug
           text = slug ? `$(cloud) ${slug}` : STATUS_DEFAULT
         } else {
           text = STATUS_DEPLOY

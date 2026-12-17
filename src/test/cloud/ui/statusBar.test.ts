@@ -2,6 +2,7 @@ import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
 import { StatusBarManager } from "../../../cloud/ui/statusBar"
+import { createMemento } from "../../testUtils"
 
 function mockStatusBarItem(): vscode.StatusBarItem {
   const item = vscode.window.createStatusBarItem()
@@ -11,6 +12,10 @@ function mockStatusBarItem(): vscode.StatusBarItem {
 }
 
 suite("cloud/ui/statusBar", () => {
+  let workspaceState: vscode.Memento
+  setup(() => {
+    workspaceState = createMemento()
+  })
   teardown(() => sinon.restore())
 
   suite("statuses", () => {
@@ -20,6 +25,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       sinon.stub(vscode.authentication, "getSession").resolves(undefined)
@@ -35,6 +41,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       sinon.stub(vscode.authentication, "getSession").resolves({} as any)
@@ -53,6 +60,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => vscode.Uri.parse("file:///workspace"),
+        workspaceState,
       )
 
       sinon.stub(vscode.authentication, "getSession").resolves({} as any)
@@ -71,6 +79,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => ({ app_id: "a1", team_id: "t1", app_slug: "my-app" }),
         () => vscode.Uri.parse("file:///workspace"),
+        workspaceState,
       )
 
       sinon.stub(vscode.authentication, "getSession").resolves({} as any)
@@ -80,11 +89,15 @@ suite("cloud/ui/statusBar", () => {
       assert.strictEqual(statusBarItem.text, "$(cloud) my-app")
     })
 
-    test("uses the fetched slug for the matching linked app", async () => {
+    test("restores the fetched slug after reload for the matching linked app", async () => {
       const statusBarItem = mockStatusBarItem()
       const getConfig = sinon.stub().resolves({ app_id: "a1", team_id: "t1" })
-      const manager = new StatusBarManager(statusBarItem, getConfig, () =>
-        vscode.Uri.parse("file:///workspace"),
+      const getWorkspace = () => vscode.Uri.parse("file:///workspace")
+      const manager = new StatusBarManager(
+        statusBarItem,
+        getConfig,
+        getWorkspace,
+        workspaceState,
       )
 
       sinon.stub(vscode.authentication, "getSession").resolves({} as any)
@@ -94,12 +107,22 @@ suite("cloud/ui/statusBar", () => {
       assert.strictEqual(statusBarItem.text, "$(cloud) FastAPI Cloud")
 
       await manager.setAppSlug("a1", "my-app")
-      await manager.update()
       assert.strictEqual(statusBarItem.text, "$(cloud) my-app")
+      manager.dispose()
+
+      const reloadedItem = mockStatusBarItem()
+      const reloaded = new StatusBarManager(
+        reloadedItem,
+        getConfig,
+        getWorkspace,
+        workspaceState,
+      )
+      await reloaded.update()
+      assert.strictEqual(reloadedItem.text, "$(cloud) my-app")
 
       getConfig.resolves({ app_id: "a2", team_id: "t1" })
-      await manager.update()
-      assert.strictEqual(statusBarItem.text, "$(cloud) FastAPI Cloud")
+      await reloaded.update()
+      assert.strictEqual(reloadedItem.text, "$(cloud) FastAPI Cloud")
     })
 
     test("keeps the sign-in label if an older config read finishes after sign-out", async () => {
@@ -115,6 +138,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         getConfig,
         () => workspaceRoot,
+        workspaceState,
       )
       const getSession = sinon.stub(vscode.authentication, "getSession")
       getSession.onFirstCall().resolves({} as vscode.AuthenticationSession)
@@ -135,6 +159,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       sinon
@@ -154,6 +179,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       const listenerStub = sinon.stub(
@@ -176,6 +202,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       const listenerStub = sinon.stub(
@@ -198,6 +225,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       const clock = sinon.useFakeTimers({
@@ -246,6 +274,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       const disposeStub = sinon.stub()
@@ -266,6 +295,7 @@ suite("cloud/ui/statusBar", () => {
         statusBarItem,
         async () => null,
         () => null,
+        workspaceState,
       )
 
       const clock = sinon.useFakeTimers({

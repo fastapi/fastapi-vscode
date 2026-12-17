@@ -284,6 +284,7 @@ export async function activate(context: vscode.ExtensionContext) {
       configService,
       env.dashboardUrl,
       statusBarItem,
+      context.workspaceState,
     )
 
     // Show status bar immediately - don't wait for initialization

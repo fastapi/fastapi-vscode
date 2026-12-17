@@ -38,6 +38,7 @@ export class CloudController {
     private configService: ConfigService,
     dashboardBaseUrl: string,
     statusBarItem: vscode.StatusBarItem,
+    workspaceState: vscode.Memento,
   ) {
     this.authProvider = authProvider
     this.statusBarItem = statusBarItem
@@ -46,6 +47,7 @@ export class CloudController {
       statusBarItem,
       (uri) => this.configService.getConfig(uri),
       () => getActiveWorkspaceFolder(),
+      workspaceState,
     )
 
     this.menuHandler = new MenuHandler(

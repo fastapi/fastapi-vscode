@@ -9,6 +9,19 @@ import type { FileSystem } from "../core/filesystem"
 
 declare const __DIST_ROOT__: string
 
+export function createMemento(): vscode.Memento {
+  const values = new Map<string, unknown>()
+  return {
+    keys: () => [...values.keys()],
+    get: <T>(key: string, defaultValue?: T) =>
+      (values.get(key) ?? defaultValue) as T,
+    update: async (key, value) => {
+      if (value === undefined) values.delete(key)
+      else values.set(key, value)
+    },
+  }
+}
+
 export const wasmDir = join(__DIST_ROOT__, "wasm")
 
 // Read Wasm files as Uint8Array for the new parser API

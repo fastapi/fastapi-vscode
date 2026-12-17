@@ -6,7 +6,7 @@ import { ConfigService } from "../../cloud/config"
 import { CloudController } from "../../cloud/controller"
 import type { App, Team } from "../../cloud/types"
 import { DEFAULT_DASHBOARD_URL } from "../../env"
-import { stubCloudCli } from "../testUtils"
+import { createMemento, stubCloudCli } from "../testUtils"
 
 function createStatusBarStub() {
   return {
@@ -35,6 +35,7 @@ function createController() {
     configService,
     DEFAULT_DASHBOARD_URL,
     statusBar,
+    createMemento(),
   )
 
   return {
