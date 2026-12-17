@@ -25,7 +25,7 @@ export interface TeamAccess {
 export interface App {
   id: string
   slug: string
-  url: string
+  url: string | null
   team_id: string
 }
 export interface Config {
@@ -42,13 +42,3 @@ export interface User {
 export interface AuthProvider {
   signOut(): Promise<void>
 }
-
-export type WorkspaceState =
-  | { status: "not_configured" } // No config file exists
-  | { status: "linked"; app: App; team: Team } // Successfully linked to an app
-  | {
-      status: "not_found" // Config exists but app/team not found (404)
-      warningShown: boolean
-    }
-  | { status: "error" } // Config exists but transient error (network, 500, etc.)
-  | { status: "refreshing" } // Currently fetching data

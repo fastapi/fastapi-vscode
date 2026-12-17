@@ -44,7 +44,7 @@ suite("cloud/commands/deploy", () => {
   test("shows error message when no workspace folder", async () => {
     const showError = sinon.stub(ui, "showErrorMessage")
 
-    assert.strictEqual(await deploy(createContext(null)), undefined)
+    await deploy(createContext(null))
     sinon.assert.calledOnceWithExactly(showError, "No workspace folder open")
   })
 
@@ -53,7 +53,7 @@ suite("cloud/commands/deploy", () => {
     sinon.stub(ui, "showErrorMessage").resolves("Sign In")
     const execute = sinon.stub(vscode.commands, "executeCommand").resolves()
 
-    assert.strictEqual(await deploy(createContext()), undefined)
+    await deploy(createContext())
     sinon.assert.calledOnceWithExactly(execute, "fastapi-vscode.signIn")
   })
 
@@ -61,13 +61,13 @@ suite("cloud/commands/deploy", () => {
     const { context, cli } = stubDeployment()
     cli.resolve.resolves(undefined)
 
-    assert.strictEqual(await deploy(context), undefined)
+    await deploy(context)
     sinon.assert.notCalled(context.configService.getConfig)
     sinon.assert.notCalled(cli.run)
   })
 
   test("prompts for an app and deploys the selected app on first use", async () => {
-    const { context, cli } = stubDeployment()
+    const { context, cli, showInfo } = stubDeployment()
     context.configService.getConfig.resolves(null)
     const team = { id: config.team_id, name: "Test Team", slug: "test-team" }
     const app = {
@@ -88,7 +88,7 @@ suite("cloud/commands/deploy", () => {
       .resolves({ label: "Link Existing App", id: "link" } as any)
     pick.onSecondCall().resolves({ label: app.slug, app } as any)
 
-    assert.strictEqual(await deploy(context), app.id)
+    await deploy(context)
     sinon.assert.calledOnceWithExactly(
       context.configService.writeConfig,
       workspaceRoot,
@@ -99,6 +99,11 @@ suite("cloud/commands/deploy", () => {
       "--app-id",
       app.id,
     ])
+    sinon.assert.calledOnceWithExactly(
+      showInfo,
+      "Upload complete",
+      "View Dashboard",
+    )
   })
 
   test("finishes the upload before the user selects the dashboard action", async () => {
@@ -109,11 +114,11 @@ suite("cloud/commands/deploy", () => {
     })
     showInfo.returns(notification)
 
-    const result = await Promise.race([
-      deploy(context),
-      new Promise<void>((resolve) => setImmediate(resolve)),
+    const completed = await Promise.race([
+      deploy(context).then(() => true),
+      new Promise<boolean>((resolve) => setImmediate(() => resolve(false))),
     ])
-    assert.strictEqual(result, config.app_id)
+    assert.ok(completed)
     sinon.assert.calledOnceWithExactly(cli.resolve, workspaceRoot)
     sinon.assert.calledOnceWithExactly(
       cli.run,
@@ -140,7 +145,7 @@ suite("cloud/commands/deploy", () => {
       "The archive is too large. Exclude files with .fastapicloudignore."
     cli.run.rejects(new Error(reason))
 
-    assert.strictEqual(await deploy(context), undefined)
+    await deploy(context)
     sinon.assert.calledOnceWithExactly(showError, `Deploy failed: ${reason}`)
     sinon.assert.notCalled(showInfo)
   })

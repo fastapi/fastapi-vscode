@@ -1,10 +1,11 @@
 import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
-import type { WorkspaceState } from "../../../cloud/types"
+import { CloudCliError } from "../../../cloud/cli"
+import type { Config } from "../../../cloud/types"
 import { ui } from "../../../cloud/ui/dialogs"
 import { type MenuActions, MenuHandler } from "../../../cloud/ui/menus"
-import { mockApiService } from "../../testUtils"
+import { stubCloudCli } from "../../testUtils"
 
 const mockSession = {
   accessToken: "test_token",
@@ -15,10 +16,25 @@ const mockSession = {
 
 const testWorkspaceUri = vscode.Uri.file("/tmp/test")
 
+const config = { app_id: "a1", team_id: "t1" }
+const app = {
+  id: "a1",
+  slug: "test-app",
+  url: "https://test-app.example.com",
+  team_id: "t1",
+}
+const team = { id: "t1", name: "Test Team", slug: "test-team" }
+
+function stubAppDetails() {
+  const cli = stubCloudCli()
+  cli.run
+    .withArgs(sinon.match.any, ["apps", "get", config.app_id])
+    .resolves({ data: { app } })
+  return cli
+}
+
 function createMenuHandler(
-  getState: (uri: vscode.Uri) => WorkspaceState = () => ({
-    status: "not_configured",
-  }),
+  config: Config | null = null,
   getActiveWorkspaceFolder: () => vscode.Uri | null = () => testWorkspaceUri,
 ) {
   const actions: MenuActions = {
@@ -26,13 +42,14 @@ function createMenuHandler(
     unlinkProject: sinon.stub().resolves(),
     deploy: sinon.stub().resolves(),
     viewLogs: sinon.stub().resolves(),
+    setAppSlug: sinon.stub().resolves(),
   }
 
   const handler = new MenuHandler(
-    getState,
+    async () => config,
     getActiveWorkspaceFolder,
     actions,
-    mockApiService(),
+    "https://dashboard.staging.example.com",
   )
 
   return { handler, actions }
@@ -61,7 +78,7 @@ suite("cloud/ui/menus", () => {
 
     test("shows error when no workspace folder", async () => {
       const { handler } = createMenuHandler(
-        () => ({ status: "not_configured" }),
+        null,
         () => null, // No workspace folder
       )
 
@@ -76,9 +93,7 @@ suite("cloud/ui/menus", () => {
     })
 
     test("calls deploy when not configured", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "not_configured",
-      }))
+      const { handler, actions } = createMenuHandler()
 
       sinon
         .stub(vscode.authentication, "getSession")
@@ -89,60 +104,9 @@ suite("cloud/ui/menus", () => {
       assert.ok((actions.deploy as sinon.SinonStub).calledOnce)
     })
 
-    test("does nothing when refreshing", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "refreshing",
-      }))
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-
-      await handler.showMenu()
-
-      assert.ok((actions.deploy as sinon.SinonStub).notCalled)
-    })
-
-    test("calls deploy when app not found", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "not_found",
-        warningShown: false,
-      }))
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-
-      await handler.showMenu()
-
-      assert.ok((actions.deploy as sinon.SinonStub).calledOnce)
-    })
-
-    test("calls deploy on error", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "error",
-      }))
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-
-      await handler.showMenu()
-
-      assert.ok((actions.deploy as sinon.SinonStub).calledOnce)
-    })
-
-    test("shows app menu when linked", async () => {
-      const { handler } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
+    test("opens the full app menu before CLI details arrive", async () => {
+      const { handler, actions } = createMenuHandler(config)
+      const { run } = stubAppDetails()
 
       sinon
         .stub(vscode.authentication, "getSession")
@@ -153,50 +117,58 @@ suite("cloud/ui/menus", () => {
 
       await handler.showMenu()
 
-      assert.ok(quickPickStub.calledOnce)
-      const items = quickPickStub.firstCall.args[0] as any[]
-      assert.ok(items.some((i) => i.id === "open"))
-      assert.ok(items.some((i) => i.id === "dashboard"))
-      assert.ok(items.some((i) => i.id === "more"))
+      sinon.assert.calledOnce(quickPickStub)
+      sinon.assert.callOrder(quickPickStub, run)
+      sinon.assert.calledOnceWithExactly(run, sinon.match.any, [
+        "apps",
+        "get",
+        config.app_id,
+      ])
+      sinon.assert.calledOnceWithExactly(
+        actions.setAppSlug as sinon.SinonStub,
+        app.id,
+        app.slug,
+      )
+      const items = quickPickStub.firstCall.args[0]
+      assert.ok(Array.isArray(items))
+      assert.deepStrictEqual(
+        items.map((item) => (item as { id?: string }).id),
+        ["deploy", "viewLogs", "open", "dashboard", "more"],
+      )
     })
 
-    test("opens logs panel when view logs selected", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-      sinon
-        .stub(vscode.window, "showQuickPick")
-        .resolves({ id: "viewLogs" } as any)
+    test("shows the CLI error when opening a missing app", async () => {
+      const { handler, actions } = createMenuHandler(config)
+      const { run } = stubAppDetails()
+      run
+        .withArgs(sinon.match.any, ["apps", "get", config.app_id])
+        .rejects(new CloudCliError("App not found.", "not_found"))
+      sinon.stub(vscode.authentication, "getSession").resolves(mockSession)
+      const error = sinon.stub(ui, "showErrorMessage")
+      sinon.stub(ui, "showQuickPick").resolves({ id: "open" } as any)
 
       await handler.showMenu()
 
-      assert.ok((actions.viewLogs as sinon.SinonStub).calledOnce)
+      sinon.assert.calledOnceWithExactly(error, "App not found.")
+      sinon.assert.notCalled(actions.unlinkProject as sinon.SinonStub)
+    })
+
+    test("keeps the logs action available when the CLI is missing", async () => {
+      const { handler, actions } = createMenuHandler(config)
+      stubCloudCli().resolve.resolves(undefined)
+      sinon.stub(vscode.authentication, "getSession").resolves(mockSession)
+      sinon.stub(ui, "showQuickPick").resolves({ id: "viewLogs" } as any)
+
+      await handler.showMenu()
+
+      sinon.assert.calledOnce(actions.viewLogs as sinon.SinonStub)
     })
   })
 
   suite("app menu", () => {
     test("opens app URL when open selected", async () => {
-      const { handler } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
+      const { handler } = createMenuHandler(config)
+      stubAppDetails()
 
       sinon
         .stub(vscode.authentication, "getSession")
@@ -212,43 +184,37 @@ suite("cloud/ui/menus", () => {
     })
 
     test("opens dashboard when dashboard selected", async () => {
-      const { handler } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
+      const { handler } = createMenuHandler(config)
+      const { run } = stubAppDetails()
+      const getTeam = run.withArgs(sinon.match.any, [
+        "teams",
+        "get",
+        config.team_id,
+      ])
+      getTeam.resolves({ data: { team } })
 
       sinon
         .stub(vscode.authentication, "getSession")
         .resolves(mockSession as any)
-      sinon
+      const pick = sinon
         .stub(vscode.window, "showQuickPick")
         .resolves({ id: "dashboard" } as any)
       const openStub = sinon.stub(vscode.env, "openExternal")
 
       await handler.showMenu()
 
-      assert.ok(openStub.calledOnce)
-      assert.ok(openStub.firstCall.args[0].toString().includes("test-team"))
-      assert.ok(openStub.firstCall.args[0].toString().includes("test-app"))
+      sinon.assert.calledOnce(getTeam)
+      sinon.assert.callOrder(pick, getTeam, openStub)
+      sinon.assert.calledOnce(openStub)
+      assert.strictEqual(
+        openStub.firstCall.args[0].toString(),
+        "https://dashboard.staging.example.com/test-team/apps/test-app/general",
+      )
     })
 
     test("shows more menu when more selected", async () => {
-      const { handler } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
+      const { handler } = createMenuHandler(config)
+      stubAppDetails()
 
       sinon
         .stub(vscode.authentication, "getSession")
@@ -270,16 +236,8 @@ suite("cloud/ui/menus", () => {
 
   suite("more menu", () => {
     test("calls unlinkProject when unlink selected", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
+      const { handler, actions } = createMenuHandler(config)
+      stubAppDetails()
 
       sinon
         .stub(vscode.authentication, "getSession")
@@ -294,16 +252,8 @@ suite("cloud/ui/menus", () => {
     })
 
     test("calls signOut when signout selected", async () => {
-      const { handler, actions } = createMenuHandler(() => ({
-        status: "linked",
-        app: {
-          id: "a1",
-          slug: "test-app",
-          url: "https://test-app.example.com",
-          team_id: "t1",
-        },
-        team: { id: "t1", name: "Test Team", slug: "test-team" },
-      }))
+      const { handler, actions } = createMenuHandler(config)
+      stubAppDetails()
 
       sinon
         .stub(vscode.authentication, "getSession")

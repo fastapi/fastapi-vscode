@@ -8,16 +8,6 @@ import { mockResponse } from "../testUtils"
 suite("cloud/api", () => {
   teardown(() => sinon.restore())
 
-  suite("getDashboardUrl", () => {
-    test("returns correct URL", () => {
-      const url = new ApiService().getDashboardUrl("my-team", "my-app")
-      assert.strictEqual(
-        url,
-        "https://dashboard.fastapicloud.com/my-team/apps/my-app/general",
-      )
-    })
-  })
-
   suite("getUser", () => {
     test("returns user on success", async () => {
       sinon
@@ -174,7 +164,10 @@ suite("cloud/api", () => {
     test("throws when not authenticated", async () => {
       mockSession(null)
 
-      await assert.rejects(() => api.getTeam("team-id"), /Not authenticated/)
+      await assert.rejects(
+        () => api.getTeamAccess("team-id"),
+        /Not authenticated/,
+      )
     })
 
     test("throws with detail message from API error response", async () => {
@@ -189,7 +182,7 @@ suite("cloud/api", () => {
       )
 
       await assert.rejects(
-        () => api.getTeam("team-id"),
+        () => api.getTeamAccess("team-id"),
         /You do not have access to this team\./,
       )
     })
@@ -198,8 +191,8 @@ suite("cloud/api", () => {
       sinon.stub(globalThis, "fetch").resolves(mockResponse({}, false, 500))
 
       await assert.rejects(
-        () => api.getTeam("team-id"),
-        /API request failed: GET \/teams\/team-id\/ returned 500/,
+        () => api.getTeamAccess("team-id"),
+        /API request failed: GET \/teams\/team-id\/access returned 500/,
       )
     })
 
@@ -214,8 +207,8 @@ suite("cloud/api", () => {
       } as unknown as Response)
 
       await assert.rejects(
-        () => api.getTeam("team-id"),
-        /API request failed: GET \/teams\/team-id\/ returned 502/,
+        () => api.getTeamAccess("team-id"),
+        /API request failed: GET \/teams\/team-id\/access returned 502/,
       )
     })
 
@@ -284,7 +277,10 @@ suite("cloud/api", () => {
       const rejected = sinon.stub()
       api.onDidRejectToken(rejected)
 
-      await assert.rejects(() => api.getTeam("team-id"), /Invalid credentials/)
+      await assert.rejects(
+        () => api.getTeamAccess("team-id"),
+        /Invalid credentials/,
+      )
 
       assert.ok(rejected.calledOnceWith("revoked_token"))
     })
@@ -313,7 +309,7 @@ suite("cloud/api", () => {
         .stub(globalThis, "fetch")
         .resolves(mockResponse({ id: "team-id" }))
 
-      await api.getTeam("team-id")
+      await api.getTeamAccess("team-id")
 
       const [, options] = fetchStub.firstCall.args
       const headers = options?.headers as Record<string, string>

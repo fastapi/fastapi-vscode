@@ -3,9 +3,9 @@ import {
   trackCloudAppOpened,
   trackCloudDashboardOpened,
 } from "../../utils/telemetry"
-import type { ApiService } from "../api"
 import { AUTH_PROVIDER_ID } from "../auth"
-import type { WorkspaceState } from "../types"
+import { cloudCli } from "../cli"
+import type { App, Config, Team } from "../types"
 import { ui } from "./dialogs"
 
 export interface MenuActions {
@@ -13,6 +13,7 @@ export interface MenuActions {
   unlinkProject: (uri: vscode.Uri) => Promise<void>
   deploy: (uri: vscode.Uri) => Promise<void>
   viewLogs: () => Promise<void>
+  setAppSlug: (appId: string, slug: string) => Promise<void>
 }
 
 /**
@@ -21,10 +22,10 @@ export interface MenuActions {
  */
 export class MenuHandler {
   constructor(
-    private getState: (uri: vscode.Uri) => WorkspaceState,
+    private getConfig: (uri: vscode.Uri) => Promise<Config | null>,
     private getActiveWorkspaceFolder: () => vscode.Uri | null,
     private actions: MenuActions,
-    private apiService: ApiService,
+    private dashboardBaseUrl: string,
   ) {}
 
   async showMenu(): Promise<void> {
@@ -46,78 +47,103 @@ export class MenuHandler {
       return
     }
 
-    const state = this.getState(activeFolder)
-
-    switch (state.status) {
-      case "not_configured":
-      case "not_found":
-      case "error":
-        // Deploy handles the create/link flow if needed
-        await this.actions.deploy(activeFolder)
-        break
-      case "linked":
-        await this.showAppMenu(activeFolder)
-        break
+    const config = await this.getConfig(activeFolder)
+    if (!config?.app_id) {
+      await this.actions.deploy(activeFolder)
+      return
     }
+    await this.showAppMenu(activeFolder, config)
   }
 
-  private async showAppMenu(workspaceRoot: vscode.Uri): Promise<void> {
-    const state = this.getState(workspaceRoot)
-    if (state.status !== "linked") return
+  private async showAppMenu(
+    workspaceRoot: vscode.Uri,
+    config: Config,
+  ): Promise<void> {
+    const appDetails = this.loadApp(workspaceRoot, config.app_id).catch(
+      (error: unknown) => ({ error }),
+    )
+    const selected = await ui.showQuickPick(
+      [
+        {
+          label: "$(rocket) Deploy App",
+          description: "Deploy your FastAPI app",
+          id: "deploy",
+        },
+        {
+          label: "$(output) Stream Application Logs",
+          description: "View and stream application logs",
+          id: "viewLogs",
+        },
+        { label: "$(globe) Open App", id: "open" },
+        { label: "$(link-external) Dashboard", id: "dashboard" },
+        { label: "$(ellipsis) More", id: "more" },
+      ],
+      { placeHolder: config.app_slug ?? "FastAPI Cloud" },
+    )
 
-    const { app, team } = state
-    const dashboardUrl = this.apiService.getDashboardUrl(team.slug, app.slug)
-    const items = [
-      {
-        label: "$(rocket) Deploy App",
-        description: "Deploy your FastAPI app",
-        id: "deploy",
-      },
-      {
-        label: "$(output) Stream Application Logs",
-        description: "View and stream application logs",
-        id: "viewLogs",
-      },
-      {
-        label: "$(globe) Open App",
-        description: app.url,
-        id: "open",
-      },
-      {
-        label: "$(link-external) Dashboard",
-        description: dashboardUrl,
-        id: "dashboard",
-      },
-      { label: "$(ellipsis) More", id: "more" },
-    ]
+    switch (selected?.id) {
+      case "deploy":
+        await this.actions.deploy(workspaceRoot)
+        break
+      case "viewLogs":
+        await this.actions.viewLogs()
+        break
+      case "more":
+        await this.showMoreMenu(workspaceRoot)
+        break
+      case "open":
+      case "dashboard": {
+        try {
+          const details = await appDetails
+          if (!details) return
+          if ("error" in details) throw details.error
 
-    const selected = await ui.showQuickPick(items, {
-      placeHolder: app.slug,
-    })
-
-    if (selected) {
-      switch (selected.id) {
-        case "deploy":
-          await this.actions.deploy(workspaceRoot)
-          break
-        case "viewLogs":
-          await this.actions.viewLogs()
-          break
-        case "open":
-          vscode.env.openExternal(vscode.Uri.parse(app.url))
-          trackCloudAppOpened(app.slug)
-          break
-        case "dashboard":
-          if (dashboardUrl) {
-            vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
-            trackCloudDashboardOpened(app.slug)
+          const { app, command } = details
+          if (selected.id === "open") {
+            if (!app.url) {
+              void ui.showInformationMessage("This app has no public URL yet.")
+              return
+            }
+            void vscode.env.openExternal(vscode.Uri.parse(app.url))
+            trackCloudAppOpened(app.slug)
+            return
           }
-          break
-        case "more":
-          await this.showMoreMenu(workspaceRoot)
-          break
+
+          const { data } = await cloudCli.runCloudCliJson<{ team: Team }>(
+            command,
+            ["teams", "get", config.team_id],
+          )
+          if (!data?.team) throw new Error("Could not load team details.")
+          const url = `${this.dashboardBaseUrl}/${data.team.slug}/apps/${app.slug}/general`
+          void vscode.env.openExternal(vscode.Uri.parse(url))
+          trackCloudDashboardOpened(app.slug)
+        } catch (error) {
+          void ui.showErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Could not load app details.",
+          )
+        }
+        return
       }
     }
+    await appDetails
+  }
+
+  private async loadApp(workspaceRoot: vscode.Uri, appId: string) {
+    const command = await cloudCli.resolveCloudCli(workspaceRoot)
+    if (!command) return
+
+    const { data } = await cloudCli.runCloudCliJson<{ app: App }>(command, [
+      "apps",
+      "get",
+      appId,
+    ])
+    if (!data?.app) throw new Error("Could not load app details.")
+
+    const { app } = data
+    await this.actions.setAppSlug(app.id, app.slug)
+    return { app, command }
   }
 
   private async showMoreMenu(workspaceRoot: vscode.Uri): Promise<void> {

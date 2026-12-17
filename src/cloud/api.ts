@@ -1,9 +1,9 @@
 import * as vscode from "vscode"
-import { DEFAULT_BASE_URL, DEFAULT_DASHBOARD_URL } from "../env"
+import { DEFAULT_BASE_URL } from "../env"
 import { getExtensionVersion } from "../extension"
 import { log } from "../utils/logger"
 import { AUTH_PROVIDER_ID } from "./auth"
-import type { App, Team, TeamAccess, User } from "./types"
+import type { TeamAccess, User } from "./types"
 
 // Short, so signing out doesn't hang when FastAPI Cloud is slow.
 const LOGOUT_TIMEOUT_MS = 5000
@@ -37,14 +37,7 @@ export class ApiService {
   /** Fires with a token FastAPI Cloud answered 401 to: it expired or was revoked. */
   readonly onDidRejectToken = this._onDidRejectToken.event
 
-  constructor(
-    public readonly baseUrl: string = DEFAULT_BASE_URL,
-    public readonly dashboardUrl: string = DEFAULT_DASHBOARD_URL,
-  ) {}
-
-  getDashboardUrl(teamSlug: string, appSlug: string): string {
-    return `${this.dashboardUrl}/${teamSlug}/apps/${appSlug}/general`
-  }
+  constructor(public readonly baseUrl: string = DEFAULT_BASE_URL) {}
 
   private async request<T>(
     endpoint: string,
@@ -122,16 +115,8 @@ export class ApiService {
     }
   }
 
-  async getTeam(teamId: string): Promise<Team> {
-    return this.request<Team>(`/teams/${teamId}/`)
-  }
-
   async getTeamAccess(teamId: string): Promise<TeamAccess> {
     return this.request<TeamAccess>(`/teams/${teamId}/access`)
-  }
-
-  async getApp(appId: string): Promise<App> {
-    return this.request<App>(`/apps/${appId}`)
   }
 
   async getAppLogs(options: {

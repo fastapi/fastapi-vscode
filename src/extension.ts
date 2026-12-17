@@ -244,7 +244,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const env = await loadEnvironment()
 
     const configService = new ConfigService()
-    const apiService = new ApiService(env.baseUrl, env.dashboardUrl)
+    const apiService = new ApiService(env.baseUrl)
 
     // Register the provider even in an empty desktop window.
     const authProvider = new CloudAuthenticationProvider(
@@ -270,7 +270,7 @@ export async function activate(context: vscode.ExtensionContext) {
     )
     context.subscriptions.push(
       vscode.window.registerWebviewViewProvider(LOGS_VIEW_ID, logsViewProvider),
-      { dispose: () => logsViewProvider.dispose() },
+      logsViewProvider,
     )
 
     const statusBarItem = vscode.window.createStatusBarItem(
@@ -282,9 +282,9 @@ export async function activate(context: vscode.ExtensionContext) {
     const cloudController = new CloudController(
       authProvider,
       configService,
-      apiService,
-      logsViewProvider,
+      env.dashboardUrl,
       statusBarItem,
+      context.workspaceState,
     )
 
     // Show status bar immediately - don't wait for initialization
