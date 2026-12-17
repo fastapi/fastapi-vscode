@@ -9,7 +9,9 @@ import {
   pickTeam,
   pickWorkspaceFolder,
 } from "../../../cloud/ui/pickers"
-import { mockApiService } from "../../testUtils"
+import { stubCloudCli } from "../../testUtils"
+
+const command = { executable: "fastapi", args: ["cloud"] }
 
 const team1: Team = { id: "t1", name: "Team One", slug: "team-one" }
 const team2: Team = { id: "t2", name: "Team Two", slug: "team-two" }
@@ -157,55 +159,53 @@ suite("cloud/ui/pickers", () => {
 
   suite("pickTeam", () => {
     test("auto-selects when only one team", async () => {
-      const api = mockApiService()
-      api.getTeams.resolves([team1])
+      const { run } = stubCloudCli()
+      run.resolves({ data: { teams: [team1] } })
 
-      const result = await pickTeam(api)
+      const result = await pickTeam(command)
 
       assert.deepStrictEqual(result, team1)
+      sinon.assert.calledOnceWithExactly(run, command, ["teams", "list"])
     })
 
     test("shows quick pick when multiple teams", async () => {
-      const api = mockApiService()
-      api.getTeams.resolves([team1, team2])
+      stubCloudCli().run.resolves({ data: { teams: [team1, team2] } })
 
       sinon
         .stub(ui, "showQuickPick")
         .resolves({ label: team1.name, team: team1 } as any)
 
-      const result = await pickTeam(api)
+      const result = await pickTeam(command)
 
       assert.deepStrictEqual(result, team1)
     })
 
     test("returns null when no teams", async () => {
-      const api = mockApiService()
+      stubCloudCli().run.resolves({ data: { teams: [] } })
       const errorStub = sinon.stub(ui, "showErrorMessage")
 
-      const result = await pickTeam(api)
+      const result = await pickTeam(command)
 
       assert.strictEqual(result, null)
       assert.ok(errorStub.calledOnce)
     })
 
     test("returns null on fetch error", async () => {
-      const api = mockApiService()
-      api.getTeams.rejects(new Error("Network error"))
+      stubCloudCli().run.rejects(new Error("Network error"))
       const errorStub = sinon.stub(ui, "showErrorMessage")
 
-      const result = await pickTeam(api)
+      const result = await pickTeam(command)
 
       assert.strictEqual(result, null)
       assert.ok(errorStub.calledOnce)
     })
 
     test("returns null when user cancels", async () => {
-      const api = mockApiService()
-      api.getTeams.resolves([team1, team2])
+      stubCloudCli().run.resolves({ data: { teams: [team1, team2] } })
 
       sinon.stub(ui, "showQuickPick").resolves(undefined)
 
-      const result = await pickTeam(api)
+      const result = await pickTeam(command)
 
       assert.strictEqual(result, null)
     })
@@ -213,46 +213,50 @@ suite("cloud/ui/pickers", () => {
 
   suite("pickExistingApp", () => {
     test("shows apps and returns selection", async () => {
-      const api = mockApiService()
-      api.getApps.resolves([app1, app2])
+      const { run } = stubCloudCli()
+      run.resolves({ data: { apps: [app1, app2] } })
 
       sinon
         .stub(vscode.window, "showQuickPick")
         .resolves({ label: app1.slug, description: app1.url, app: app1 } as any)
 
-      const result = await pickExistingApp(api, team1)
+      const result = await pickExistingApp(command, team1)
 
       assert.deepStrictEqual(result, app1)
+      sinon.assert.calledOnceWithExactly(run, command, [
+        "apps",
+        "list",
+        "--team-id",
+        team1.id,
+      ])
     })
 
     test("returns null when no apps", async () => {
-      const api = mockApiService()
+      stubCloudCli().run.resolves({ data: { apps: [] } })
       const errorStub = sinon.stub(ui, "showErrorMessage")
 
-      const result = await pickExistingApp(api, team1)
+      const result = await pickExistingApp(command, team1)
 
       assert.strictEqual(result, null)
       assert.ok(errorStub.calledOnce)
     })
 
     test("returns null on fetch error", async () => {
-      const api = mockApiService()
-      api.getApps.rejects(new Error("Network error"))
+      stubCloudCli().run.rejects(new Error("Network error"))
       const errorStub = sinon.stub(ui, "showErrorMessage")
 
-      const result = await pickExistingApp(api, team1)
+      const result = await pickExistingApp(command, team1)
 
       assert.strictEqual(result, null)
       assert.ok(errorStub.calledOnce)
     })
 
     test("returns null when user cancels", async () => {
-      const api = mockApiService()
-      api.getApps.resolves([app1])
+      stubCloudCli().run.resolves({ data: { apps: [app1] } })
 
       sinon.stub(ui, "showQuickPick").resolves(undefined)
 
-      const result = await pickExistingApp(api, team1)
+      const result = await pickExistingApp(command, team1)
 
       assert.strictEqual(result, null)
     })
@@ -260,35 +264,40 @@ suite("cloud/ui/pickers", () => {
 
   suite("createNewApp", () => {
     test("creates app with valid name", async () => {
-      const createdApp = { id: "a3", slug: "my-app", url: "", team_id: "t1" }
-      const api = mockApiService()
-      api.createApp.resolves(createdApp)
+      const createdApp = { id: "a3", slug: "my-app" }
+      const { run } = stubCloudCli()
+      run.resolves({ data: { app: createdApp } })
 
       sinon.stub(vscode.window, "showInputBox").resolves("my-app")
 
-      const result = await createNewApp(api, team1, "default-name")
+      const result = await createNewApp(command, team1, "default-name")
 
       assert.deepStrictEqual(result, createdApp)
+      sinon.assert.calledOnceWithExactly(
+        run,
+        command,
+        ["apps", "create", "--team-id", team1.id, "--name", "my-app"],
+        { timeout: 0 },
+      )
     })
 
     test("returns null when user cancels input", async () => {
-      const api = mockApiService()
+      const { run } = stubCloudCli()
 
       sinon.stub(vscode.window, "showInputBox").resolves(undefined)
 
-      const result = await createNewApp(api, team1, "default-name")
+      const result = await createNewApp(command, team1, "default-name")
 
       assert.strictEqual(result, null)
+      sinon.assert.notCalled(run)
     })
 
     test("passes validateInput that enforces naming rules", async () => {
-      const api = mockApiService()
-
       const inputStub = sinon
         .stub(vscode.window, "showInputBox")
         .resolves(undefined)
 
-      await createNewApp(api, team1, "default-name")
+      await createNewApp(command, team1, "default-name")
 
       const options = inputStub.firstCall.args[0] as vscode.InputBoxOptions
       const validate = options.validateInput!
@@ -307,14 +316,14 @@ suite("cloud/ui/pickers", () => {
       assert.ok(validate("MY-APP"))
     })
 
-    test("returns null on API error", async () => {
-      const api = mockApiService()
-      api.createApp.rejects(new Error("Already exists"))
+    test("returns null on a CLI error", async () => {
+      const { run } = stubCloudCli()
+      run.rejects(new Error("FastAPI Cloud denied this request."))
 
       sinon.stub(vscode.window, "showInputBox").resolves("my-app")
       const errorStub = sinon.stub(ui, "showErrorMessage")
 
-      const result = await createNewApp(api, team1, "default-name")
+      const result = await createNewApp(command, team1, "default-name")
 
       assert.strictEqual(result, null)
       assert.ok(errorStub.calledOnce)

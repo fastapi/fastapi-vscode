@@ -235,7 +235,7 @@ export class CloudController {
   }
 
   async linkProject(workspaceRoot?: vscode.Uri): Promise<void> {
-    const linked = await linkProject(this.apiService, workspaceRoot)
+    const linked = await linkProject(workspaceRoot)
     if (linked) {
       await this.refresh(linked)
       await this.statusBarManager.update()
@@ -260,19 +260,18 @@ export class CloudController {
   async deploy(workspaceRoot?: vscode.Uri): Promise<void> {
     const root = workspaceRoot ?? getActiveWorkspaceFolder()
 
-    const success = await deploy({
+    const uploadedAppId = await deploy({
       workspaceRoot: root,
       configService: this.configService,
-      apiService: this.apiService,
       statusBarItem: this.statusBarItem,
     })
 
-    if (root) {
+    if (!root) return
+    const state = this.getState(root)
+    if (state.status !== "linked" || state.app.id !== uploadedAppId) {
       await this.refresh(root)
-      if (!success) {
-        await this.statusBarManager.update()
-      }
     }
+    await this.statusBarManager.update()
   }
 
   dispose(): void {

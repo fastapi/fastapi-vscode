@@ -384,6 +384,9 @@ suite("cloud/auth", () => {
         fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
         const { provider, cli } = createProvider()
         cli.resolveCloudCli.resolves(undefined)
+        const showError = sinon
+          .stub(vscode.window, "showErrorMessage")
+          .resolves()
 
         await assert.rejects(
           () => provider.createSession(),
@@ -391,20 +394,27 @@ suite("cloud/auth", () => {
         )
 
         sinon.assert.notCalled(cli.runCloudCliJson)
+        sinon.assert.notCalled(showError)
         await provider.dispose()
       })
 
-      test("stops before polling when the approval page cannot open", async () => {
+      test("shows an error and stops when the approval page cannot open", async () => {
         fsStub.fake.readFile.rejects(vscode.FileSystemError.FileNotFound())
         const { provider, cli } = createProvider()
         cli.runCloudCliJson.resolves({ data: authorization })
         sinon.stub(vscode.env, "openExternal").resolves(false)
+        const showError = sinon
+          .stub(vscode.window, "showErrorMessage")
+          .resolves()
 
         await assert.rejects(
           () => provider.createSession(),
           /Could not open the FastAPI Cloud sign-in page/,
         )
         sinon.assert.calledOnce(cli.runCloudCliJson)
+        assert.deepStrictEqual(showError.args, [
+          ["Unable to sign in to FastAPI Cloud. Please try again."],
+        ])
         await provider.dispose()
       })
 

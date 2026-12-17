@@ -143,19 +143,6 @@ suite("cloud/api", () => {
       api = new ApiService()
     })
 
-    test("getTeams returns team data", async () => {
-      sinon.stub(globalThis, "fetch").resolves(
-        mockResponse({
-          data: [{ id: "t1", name: "Team 1", slug: "team-1" }],
-        }),
-      )
-
-      const teams = await api.getTeams()
-
-      assert.strictEqual(teams.length, 1)
-      assert.strictEqual(teams[0].slug, "team-1")
-    })
-
     test("getTeamAccess returns entitlements", async () => {
       const fetchStub = sinon.stub(globalThis, "fetch").resolves(
         mockResponse({
@@ -187,15 +174,14 @@ suite("cloud/api", () => {
     test("throws when not authenticated", async () => {
       mockSession(null)
 
-      await assert.rejects(() => api.getTeams(), /Not authenticated/)
+      await assert.rejects(() => api.getTeam("team-id"), /Not authenticated/)
     })
 
     test("throws with detail message from API error response", async () => {
       sinon.stub(globalThis, "fetch").resolves(
         mockResponse(
           {
-            detail:
-              "App limit reached (3). Upgrade your plan to create more apps.",
+            detail: "You do not have access to this team.",
           },
           false,
           403,
@@ -203,8 +189,8 @@ suite("cloud/api", () => {
       )
 
       await assert.rejects(
-        () => api.createApp("team-id", "New App"),
-        /App limit reached \(3\). Upgrade your plan to create more apps\./,
+        () => api.getTeam("team-id"),
+        /You do not have access to this team\./,
       )
     })
 
@@ -212,8 +198,8 @@ suite("cloud/api", () => {
       sinon.stub(globalThis, "fetch").resolves(mockResponse({}, false, 500))
 
       await assert.rejects(
-        () => api.createApp("team-id", "New App"),
-        /API request failed: POST \/apps\/ returned 500/,
+        () => api.getTeam("team-id"),
+        /API request failed: GET \/teams\/team-id\/ returned 500/,
       )
     })
 
@@ -228,22 +214,9 @@ suite("cloud/api", () => {
       } as unknown as Response)
 
       await assert.rejects(
-        () => api.createApp("team-id", "New App"),
-        /API request failed: POST \/apps\/ returned 502/,
+        () => api.getTeam("team-id"),
+        /API request failed: GET \/teams\/team-id\/ returned 502/,
       )
-    })
-
-    test("getApps returns app data", async () => {
-      sinon.stub(globalThis, "fetch").resolves(
-        mockResponse({
-          data: [{ id: "a1", name: "App 1", slug: "app-1" }],
-        }),
-      )
-
-      const apps = await api.getApps("team-id")
-
-      assert.strictEqual(apps.length, 1)
-      assert.strictEqual(apps[0].slug, "app-1")
     })
 
     test("getAppLogs requests paginated logs", async () => {
@@ -273,17 +246,6 @@ suite("cloud/api", () => {
       )
       assert.strictEqual(response.logs.length, 1)
       assert.strictEqual(response.has_more, true)
-    })
-
-    test("createApp sends POST", async () => {
-      const fetchStub = sinon
-        .stub(globalThis, "fetch")
-        .resolves(mockResponse({ id: "a1", name: "New App", slug: "new-app" }))
-
-      await api.createApp("team-id", "New App")
-
-      const [, options] = fetchStub.firstCall.args
-      assert.strictEqual(options?.method, "POST")
     })
 
     test("streamAppLogs throws with detail message from API error response", async () => {
@@ -322,7 +284,7 @@ suite("cloud/api", () => {
       const rejected = sinon.stub()
       api.onDidRejectToken(rejected)
 
-      await assert.rejects(() => api.getTeams(), /Invalid credentials/)
+      await assert.rejects(() => api.getTeam("team-id"), /Invalid credentials/)
 
       assert.ok(rejected.calledOnceWith("revoked_token"))
     })
@@ -349,9 +311,9 @@ suite("cloud/api", () => {
 
       const fetchStub = sinon
         .stub(globalThis, "fetch")
-        .resolves(mockResponse({ data: [] }))
+        .resolves(mockResponse({ id: "team-id" }))
 
-      await api.getTeams()
+      await api.getTeam("team-id")
 
       const [, options] = fetchStub.firstCall.args
       const headers = options?.headers as Record<string, string>

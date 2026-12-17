@@ -1,409 +1,147 @@
 import * as assert from "node:assert"
 import sinon from "sinon"
 import * as vscode from "vscode"
-import { deploy, shouldExclude } from "../../../cloud/commands/deploy"
-import type { Deployment } from "../../../cloud/types"
-import { DeploymentStatus } from "../../../cloud/types"
+import { deploy } from "../../../cloud/commands/deploy"
 import { ui } from "../../../cloud/ui/dialogs"
-import { mockApiService, mockConfigService, stubFs } from "../../testUtils"
+import { mockConfigService, stubCloudCli } from "../../testUtils"
+
+const workspaceRoot = vscode.Uri.file("/test/workspace")
+const config = { app_id: "app123", team_id: "team123", app_slug: "test-app" }
+const dashboardUrl =
+  "https://dashboard.fastapicloud.com/team/apps/test-app/deployments"
+
+function createContext(root: vscode.Uri | null = workspaceRoot) {
+  const configService = mockConfigService()
+  configService.getConfig.resolves(config)
+  return {
+    workspaceRoot: root,
+    configService,
+    statusBarItem: { text: "" } as vscode.StatusBarItem,
+  }
+}
+
+function stubDeployment() {
+  sinon.stub(vscode.authentication, "getSession").resolves({
+    accessToken: "test-token",
+    account: { id: "test-id", label: "test-user" },
+    id: "session-id",
+    scopes: [],
+  })
+  const cli = stubCloudCli()
+  cli.run.resolves({
+    data: { dashboard_url: dashboardUrl },
+  })
+  const context = createContext()
+  const showInfo = sinon.stub(ui, "showInformationMessage").resolves()
+  const showError = sinon.stub(ui, "showErrorMessage").resolves()
+  const open = sinon.stub(vscode.env, "openExternal").resolves(true)
+  return { context, cli, showInfo, showError, open }
+}
 
 suite("cloud/commands/deploy", () => {
   teardown(() => sinon.restore())
 
-  test("excludes correct files", () => {
-    const exclusions = [
-      ".venv/lib/python3.12/site-packages",
-      "__pycache__/module.cpython-312.pyc",
-      "some_folder/__pycache__/file.py",
-      ".git/config",
-      "some_folder/.git/config",
-      ".mypy_cache/cache.json",
-      ".pytest_cache/v/cache",
-      ".gitignore",
-      ".fastapicloudignore",
-      "file.pyc",
-      "nested/folder/file.pyc",
-      ".env",
-      ".env.local",
-      ".env.production",
-      "config/.env",
-      "config/.env.test",
-    ]
-    for (const path of exclusions) {
-      assert.strictEqual(
-        shouldExclude(path),
-        true,
-        `Expected to exclude: ${path}`,
-      )
-    }
-
-    const inclusions = [
-      "main.py",
-      "app/__init__.py",
-      "requirements.txt",
-      "src/app.py",
-      "some_folder/file.py",
-      "env.py",
-      "my.env.py",
-      "dotenv_config.py",
-    ]
-    for (const path of inclusions) {
-      assert.strictEqual(
-        shouldExclude(path),
-        false,
-        `Expected to include: ${path}`,
-      )
-    }
-  })
-
   test("shows error message when no workspace folder", async () => {
-    const errorStub = sinon.stub(ui, "showErrorMessage")
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
+    const showError = sinon.stub(ui, "showErrorMessage")
 
-    const result = await deploy({
-      workspaceRoot: null,
-      configService: mockConfigService(),
-      apiService: mockApiService(),
-      statusBarItem,
-    })
-
-    assert.strictEqual(result, false)
-    assert.ok(errorStub.calledOnce)
-    assert.strictEqual(errorStub.firstCall.args[0], "No workspace folder open")
+    assert.strictEqual(await deploy(createContext(null)), undefined)
+    sinon.assert.calledOnceWithExactly(showError, "No workspace folder open")
   })
 
   test("prompts sign in when no session", async () => {
-    const getSessionStub = sinon
-      .stub(vscode.authentication, "getSession")
-      .resolves(undefined)
-    const errorStub = sinon.stub(ui, "showErrorMessage").resolves("Sign In")
-    const executeCommandStub = sinon
-      .stub(vscode.commands, "executeCommand")
-      .resolves()
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
-    const workspaceRoot = vscode.Uri.file("/test/workspace")
+    sinon.stub(vscode.authentication, "getSession").resolves(undefined)
+    sinon.stub(ui, "showErrorMessage").resolves("Sign In")
+    const execute = sinon.stub(vscode.commands, "executeCommand").resolves()
 
-    const result = await deploy({
-      workspaceRoot,
-      configService: mockConfigService(),
-      apiService: mockApiService(),
-      statusBarItem,
-    })
-
-    assert.strictEqual(result, false)
-    assert.ok(getSessionStub.calledOnce)
-    assert.ok(errorStub.calledOnce)
-    assert.strictEqual(
-      errorStub.firstCall.args[0],
-      "Please sign in to FastAPI Cloud first.",
-    )
-    assert.ok(executeCommandStub.calledOnce)
-    assert.strictEqual(
-      executeCommandStub.firstCall.args[0],
-      "fastapi-vscode.signIn",
-    )
+    assert.strictEqual(await deploy(createContext()), undefined)
+    sinon.assert.calledOnceWithExactly(execute, "fastapi-vscode.signIn")
   })
 
-  test("show create/link app when no app_id in config", async () => {
-    const mockSession: vscode.AuthenticationSession = {
-      accessToken: "test-token",
-      account: { id: "test-id", label: "test-user" },
-      id: "session-id",
-      scopes: [],
-    }
-    const getSessionStub = sinon
-      .stub(vscode.authentication, "getSession")
-      .resolves(mockSession)
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
-    const workspaceRoot = vscode.Uri.file("/test/workspace")
-    const configService = mockConfigService()
+  test("stops before app setup when the CLI is unavailable", async () => {
+    const { context, cli } = stubDeployment()
+    cli.resolve.resolves(undefined)
 
-    const apiService = mockApiService()
-    apiService.getTeams.resolves([
-      { id: "team123", name: "Test Team", slug: "test-team" },
+    assert.strictEqual(await deploy(context), undefined)
+    sinon.assert.notCalled(context.configService.getConfig)
+    sinon.assert.notCalled(cli.run)
+  })
+
+  test("prompts for an app and deploys the selected app on first use", async () => {
+    const { context, cli } = stubDeployment()
+    context.configService.getConfig.resolves(null)
+    const team = { id: config.team_id, name: "Test Team", slug: "test-team" }
+    const app = {
+      id: config.app_id,
+      slug: config.app_slug,
+      team_id: team.id,
+      url: "https://app.example.com",
+    }
+    cli.run
+      .withArgs(sinon.match.any, ["teams", "list"])
+      .resolves({ data: { teams: [team] } })
+    cli.run
+      .withArgs(sinon.match.any, ["apps", "list", "--team-id", team.id])
+      .resolves({ data: { apps: [app] } })
+    const pick = sinon.stub(ui, "showQuickPick")
+    pick
+      .onFirstCall()
+      .resolves({ label: "Link Existing App", id: "link" } as any)
+    pick.onSecondCall().resolves({ label: app.slug, app } as any)
+
+    assert.strictEqual(await deploy(context), app.id)
+    sinon.assert.calledOnceWithExactly(
+      context.configService.writeConfig,
+      workspaceRoot,
+      config,
+    )
+    assert.deepStrictEqual(cli.run.lastCall.args[1], [
+      "deploy",
+      "--app-id",
+      app.id,
     ])
-
-    const quickPickStub = sinon
-      .stub(ui, "showQuickPick")
-      .resolves({ label: "$(link) Link Existing App", id: "link" } as any)
-
-    const result = await deploy({
-      workspaceRoot,
-      configService,
-      apiService,
-      statusBarItem,
-    })
-
-    assert.strictEqual(result, false)
-    assert.ok(getSessionStub.calledOnce)
-    assert.ok(apiService.getTeams.calledOnce)
-    assert.ok(quickPickStub.calledOnce)
   })
 
-  test("successfully deploys with existing config", async () => {
-    const mockSession: vscode.AuthenticationSession = {
-      accessToken: "test-token",
-      account: { id: "test-id", label: "test-user" },
-      id: "session-id",
-      scopes: [],
-    }
-    const getSessionStub = sinon
-      .stub(vscode.authentication, "getSession")
-      .resolves(mockSession)
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
-    const workspaceRoot = vscode.Uri.file("/test/workspace")
-
-    const configService = mockConfigService()
-    configService.getConfig.resolves({ app_id: "app123", team_id: "team123" })
-
-    const mockDeployment: Deployment = {
-      id: "deploy123",
-      slug: "deploy-slug",
-      status: DeploymentStatus.waiting_upload,
-      url: "https://app.example.com",
-      dashboard_url: "https://dashboard.example.com",
-    }
-    const mockSuccessDeployment: Deployment = {
-      ...mockDeployment,
-      status: DeploymentStatus.success,
-    }
-
-    const apiService = mockApiService()
-    apiService.createDeployment.resolves(mockDeployment)
-    apiService.getUploadUrl.resolves({
-      url: "https://s3.example.com",
-      fields: {},
+  test("finishes the upload before the user selects the dashboard action", async () => {
+    const { context, cli, showInfo, showError, open } = stubDeployment()
+    let selectAction!: (action: string) => void
+    const notification = new Promise<string>((resolve) => {
+      selectAction = resolve
     })
-    apiService.completeUpload.resolves()
-    apiService.getDeployment.resolves(mockSuccessDeployment)
+    showInfo.returns(notification)
 
-    // Mock file system
-    sinon
-      .stub(vscode.workspace, "findFiles")
-      .resolves([vscode.Uri.file("/test/workspace/main.py")])
-    const fs = stubFs()
-    fs.fake.readFile.resolves(new Uint8Array([1, 2, 3]))
-
-    // Mock fetch for S3 upload
-    const fetchStub = sinon.stub(global, "fetch").resolves({
-      ok: true,
-      status: 200,
-    } as Response)
-
-    const infoMessageStub = sinon
-      .stub(ui, "showInformationMessage")
-      .resolves(undefined)
-
-    const result = await deploy({
-      workspaceRoot,
-      configService,
-      apiService,
-      statusBarItem,
-    })
-
-    assert.strictEqual(result, true)
-    assert.ok(getSessionStub.calledOnce)
-    assert.ok(apiService.createDeployment.calledWith("app123"))
-    assert.ok(apiService.getUploadUrl.calledWith("deploy123"))
-    assert.ok(apiService.completeUpload.calledWith("deploy123"))
-    assert.ok(infoMessageStub.calledOnce)
-    assert.strictEqual(
-      infoMessageStub.firstCall.args[0],
-      "Deployed successfully!",
+    const result = await Promise.race([
+      deploy(context),
+      new Promise<void>((resolve) => setImmediate(resolve)),
+    ])
+    assert.strictEqual(result, config.app_id)
+    sinon.assert.calledOnceWithExactly(cli.resolve, workspaceRoot)
+    sinon.assert.calledOnceWithExactly(
+      cli.run,
+      sinon.match({ cwd: workspaceRoot.fsPath }),
+      ["deploy", "--app-id", config.app_id],
+      { timeout: 0 },
     )
-    assert.ok(fetchStub.calledOnce)
-  })
-
-  test("shows dashboard link on deployment failure", async () => {
-    sinon.stub(vscode.authentication, "getSession").resolves({
-      accessToken: "test-token",
-      account: { id: "test-id", label: "test-user" },
-      id: "session-id",
-      scopes: [],
-    })
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
-    const workspaceRoot = vscode.Uri.file("/test/workspace")
-
-    const configService = mockConfigService()
-    configService.getConfig.resolves({ app_id: "app123", team_id: "team123" })
-
-    const mockDeployment: Deployment = {
-      id: "deploy123",
-      slug: "deploy-slug",
-      status: DeploymentStatus.waiting_upload,
-      url: "https://app.example.com",
-      dashboard_url:
-        "https://dashboard.fastapicloud.com/team-slug/apps/my-app/deployments",
-    }
-    const mockFailedDeployment: Deployment = {
-      ...mockDeployment,
-      status: DeploymentStatus.building_image_failed,
-    }
-
-    const apiService = mockApiService()
-    apiService.createDeployment.resolves(mockDeployment)
-    apiService.getUploadUrl.resolves({
-      url: "https://s3.example.com",
-      fields: {},
-    })
-    apiService.completeUpload.resolves()
-    apiService.getDeployment.resolves(mockFailedDeployment)
-
-    sinon
-      .stub(vscode.workspace, "findFiles")
-      .resolves([vscode.Uri.file("/test/workspace/main.py")])
-    const fs = stubFs()
-    fs.fake.readFile.resolves(new Uint8Array([1, 2, 3]))
-    sinon.stub(global, "fetch").resolves({ ok: true, status: 200 } as Response)
-
-    const openExternalStub = sinon
-      .stub(vscode.env, "openExternal")
-      .resolves(true)
-    const errorMessageStub = sinon
-      .stub(vscode.window, "showErrorMessage")
-      .resolves("View Dashboard" as any)
-
-    const result = await deploy({
-      workspaceRoot,
-      configService,
-      apiService,
-      statusBarItem,
-    })
-
-    assert.strictEqual(result, false)
-    assert.strictEqual(statusBarItem.text, "$(cloud) Deploy failed")
-    assert.ok(errorMessageStub.calledOnce)
-    assert.strictEqual(errorMessageStub.firstCall.args[0], "Deployment failed.")
-    assert.ok(openExternalStub.calledOnce)
-    assert.strictEqual(
-      openExternalStub.firstCall.args[0].toString(),
-      "https://dashboard.fastapicloud.com/team-slug/apps/my-app/deployments",
+    sinon.assert.calledOnceWithExactly(
+      showInfo,
+      "Upload complete",
+      "View Dashboard",
     )
+    sinon.assert.notCalled(showError)
+    sinon.assert.notCalled(open)
+
+    selectAction("View Dashboard")
+    await notification
+    sinon.assert.calledOnceWithExactly(open, vscode.Uri.parse(dashboardUrl))
   })
 
-  test("does not open dashboard when user dismisses failure dialog", async () => {
-    sinon.stub(vscode.authentication, "getSession").resolves({
-      accessToken: "test-token",
-      account: { id: "test-id", label: "test-user" },
-      id: "session-id",
-      scopes: [],
-    })
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
-    const workspaceRoot = vscode.Uri.file("/test/workspace")
+  test("shows the CLI archive-size rejection without reporting an upload", async () => {
+    const { context, cli, showInfo, showError } = stubDeployment()
+    const reason =
+      "The archive is too large. Exclude files with .fastapicloudignore."
+    cli.run.rejects(new Error(reason))
 
-    const configService = mockConfigService()
-    configService.getConfig.resolves({ app_id: "app123", team_id: "team123" })
-
-    const mockDeployment: Deployment = {
-      id: "deploy123",
-      slug: "deploy-slug",
-      status: DeploymentStatus.waiting_upload,
-      url: "https://app.example.com",
-      dashboard_url:
-        "https://dashboard.fastapicloud.com/team-slug/apps/my-app/deployments",
-    }
-
-    const apiService = mockApiService()
-    apiService.createDeployment.resolves(mockDeployment)
-    apiService.getUploadUrl.resolves({
-      url: "https://s3.example.com",
-      fields: {},
-    })
-    apiService.completeUpload.resolves()
-    apiService.getDeployment.resolves({
-      ...mockDeployment,
-      status: DeploymentStatus.building_image_failed,
-    })
-
-    sinon
-      .stub(vscode.workspace, "findFiles")
-      .resolves([vscode.Uri.file("/test/workspace/main.py")])
-    const fs = stubFs()
-    fs.fake.readFile.resolves(new Uint8Array([1, 2, 3]))
-    sinon.stub(global, "fetch").resolves({ ok: true, status: 200 } as Response)
-
-    const openExternalStub = sinon
-      .stub(vscode.env, "openExternal")
-      .resolves(true)
-    sinon.stub(vscode.window, "showErrorMessage").resolves(undefined as any)
-
-    const result = await deploy({
-      workspaceRoot,
-      configService,
-      apiService,
-      statusBarItem,
-    })
-
-    assert.strictEqual(result, false)
-    assert.ok(openExternalStub.notCalled)
-  })
-
-  test("does not open dashboard on poll timeout", async () => {
-    const clock = sinon.useFakeTimers({ shouldClearNativeTimers: true })
-
-    sinon.stub(vscode.authentication, "getSession").resolves({
-      accessToken: "test-token",
-      account: { id: "test-id", label: "test-user" },
-      id: "session-id",
-      scopes: [],
-    })
-    const statusBarItem = { text: "" } as vscode.StatusBarItem
-    const workspaceRoot = vscode.Uri.file("/test/workspace")
-
-    const configService = mockConfigService()
-    configService.getConfig.resolves({ app_id: "app123", team_id: "team123" })
-
-    const mockDeployment: Deployment = {
-      id: "deploy123",
-      slug: "deploy-slug",
-      status: DeploymentStatus.waiting_upload,
-      url: "https://app.example.com",
-      dashboard_url:
-        "https://dashboard.fastapicloud.com/team-slug/apps/my-app/deployments",
-    }
-
-    const apiService = mockApiService()
-    apiService.createDeployment.resolves(mockDeployment)
-    apiService.getUploadUrl.resolves({
-      url: "https://s3.example.com",
-      fields: {},
-    })
-    apiService.completeUpload.resolves()
-    apiService.getDeployment.resolves({
-      ...mockDeployment,
-      status: DeploymentStatus.building,
-    })
-
-    sinon
-      .stub(vscode.workspace, "findFiles")
-      .resolves([vscode.Uri.file("/test/workspace/main.py")])
-    const fs = stubFs()
-    fs.fake.readFile.resolves(new Uint8Array([1, 2, 3]))
-    sinon.stub(global, "fetch").resolves({ ok: true, status: 200 } as Response)
-
-    const openExternalStub = sinon
-      .stub(vscode.env, "openExternal")
-      .resolves(true)
-    sinon
-      .stub(vscode.window, "showErrorMessage")
-      .resolves("View Dashboard" as any)
-
-    const resultPromise = deploy({
-      workspaceRoot,
-      configService,
-      apiService,
-      statusBarItem,
-    })
-
-    // 300 polls x 2000ms = 600000ms
-    await clock.tickAsync(600_000)
-
-    const result = await resultPromise
-
-    assert.strictEqual(result, false)
-    assert.strictEqual(statusBarItem.text, "$(cloud) Deploy failed")
-    assert.ok(openExternalStub.notCalled)
-
-    clock.restore()
+    assert.strictEqual(await deploy(context), undefined)
+    sinon.assert.calledOnceWithExactly(showError, `Deploy failed: ${reason}`)
+    sinon.assert.notCalled(showInfo)
   })
 })

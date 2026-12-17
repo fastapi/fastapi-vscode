@@ -208,8 +208,6 @@ export function mockApiService(
   })
 
   stub.getUser.resolves(null)
-  stub.getTeams.resolves([])
-  stub.getApps.resolves([])
   stub.getAppLogs.resolves({ logs: [], has_more: false })
   stub.getTeamAccess.resolves({
     role: "owner",

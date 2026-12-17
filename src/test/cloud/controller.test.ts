@@ -109,6 +109,36 @@ function dispose(deps: ReturnType<typeof createController>) {
 suite("cloud/controller", () => {
   teardown(() => sinon.restore())
 
+  test("refreshes app metadata only when the uploaded app differs from the cache", async () => {
+    const deps = createController()
+    try {
+      const root = await initializeWithApp(deps)
+      const getApp = deps.apiService.getApp as sinon.SinonStub
+      const getTeam = deps.apiService.getTeam as sinon.SinonStub
+      const getConfig = deps.configService.getConfig as sinon.SinonStub
+      const { run } = stubCloudCli()
+      run.resolves({ data: { dashboard_url: "https://example.com/dashboard" } })
+      sinon.stub(vscode.window, "showInformationMessage").resolves()
+
+      await deps.controller.deploy(root)
+
+      sinon.assert.calledOnceWithExactly(getApp, testApp.id)
+      sinon.assert.calledOnceWithExactly(getTeam, testTeam.id)
+
+      const newApp = { ...testApp, id: "a2", slug: "new-app" }
+      getApp.withArgs(newApp.id).resolves(newApp)
+      getConfig.resolves({ app_id: newApp.id, team_id: testTeam.id })
+
+      await deps.controller.deploy(root)
+
+      assert.deepStrictEqual(getApp.args, [[testApp.id], [newApp.id]])
+      sinon.assert.calledTwice(getTeam)
+      assert.strictEqual(deps.statusBar.text, "$(cloud) new-app")
+    } finally {
+      dispose(deps)
+    }
+  })
+
   suite("showMenu", () => {
     test("calls signIn when not logged in", async () => {
       const deps = createController()
@@ -151,9 +181,8 @@ suite("cloud/controller", () => {
 
       // Deploy needs config to return null and teams to be available
       sinon.stub(deps.configService, "getConfig").resolves(null)
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
-
       // When not configured, showMenu calls deploy which shows create/link options
+      stubCloudCli().run.resolves({ data: { teams: [testTeam] } })
       const quickPickStub = sinon
         .stub(vscode.window, "showQuickPick")
         .resolves(undefined)
@@ -164,48 +193,6 @@ suite("cloud/controller", () => {
       const items = quickPickStub.firstCall.args[0] as any[]
       assert.ok(items.some((i: any) => i.id === "link"))
       assert.ok(items.some((i: any) => i.id === "create"))
-
-      dispose(deps)
-    })
-
-    test("executes link command when link selected", async () => {
-      const deps = createController()
-      const workspaceRoot = vscode.Uri.file("/tmp/test")
-      const workspaceFolder = { uri: workspaceRoot, name: "test", index: 0 }
-
-      Object.defineProperty(vscode.workspace, "workspaceFolders", {
-        value: [workspaceFolder],
-        configurable: true,
-      })
-
-      const activeEditor = {
-        document: { uri: vscode.Uri.file("/tmp/test/file.py") },
-      }
-      Object.defineProperty(vscode.window, "activeTextEditor", {
-        value: activeEditor,
-        configurable: true,
-      })
-      sinon
-        .stub(vscode.workspace, "getWorkspaceFolder")
-        .returns(workspaceFolder)
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-
-      const quickPickStub = sinon.stub(vscode.window, "showQuickPick")
-      // First call: main menu selects "link"
-      quickPickStub.onFirstCall().resolves({ label: "", id: "link" } as any)
-
-      // Only one team, so pickTeam auto-selects without showing a picker
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
-      // No apps, so pickExistingApp returns early
-      sinon.stub(deps.apiService, "getApps").resolves([])
-
-      await deps.controller.showMenu()
-
-      // Called once: only for main menu (team picker auto-selects single team)
-      assert.strictEqual(quickPickStub.callCount, 1)
 
       dispose(deps)
     })
@@ -541,7 +528,6 @@ suite("cloud/controller", () => {
       getConfigStub.resolves({ app_id: "a1", team_id: "t1" })
       sinon.stub(deps.apiService, "getApp").resolves(testApp)
       sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
 
       // Set up active editor to point to workspace
       const activeEditor = {
@@ -565,6 +551,7 @@ suite("cloud/controller", () => {
       getConfigStub.resolves(null)
 
       // Verify state was deleted - showMenu calls deploy which shows create/link options
+      stubCloudCli().run.resolves({ data: { teams: [testTeam] } })
       const quickPickStub = sinon
         .stub(vscode.window, "showQuickPick")
         .resolves(undefined)
@@ -1023,11 +1010,6 @@ suite("cloud/controller", () => {
         .withArgs(editor2.document.uri)
         .returns(workspaceFolder2)
 
-      // pickTeam auto-selects when only 1 team (no QuickPick)
-      sinon.stub(deps.apiService, "getTeams").resolves([testTeam])
-      // pickExistingApp shows QuickPick for app selection
-      sinon.stub(deps.apiService, "getApps").resolves([testApp])
-
       // Mock QuickPick: first call for workspace folder, second for app
       const quickPickStub = sinon.stub(vscode.window, "showQuickPick")
       quickPickStub
@@ -1041,6 +1023,12 @@ suite("cloud/controller", () => {
       sinon.stub(deps.apiService, "getTeam").resolves(testTeam)
 
       const { run } = stubCloudCli()
+      run
+        .withArgs(sinon.match.any, ["teams", "list"])
+        .resolves({ data: { teams: [testTeam] } })
+      run
+        .withArgs(sinon.match.any, ["apps", "list", "--team-id", testTeam.id])
+        .resolves({ data: { apps: [testApp] } })
       sinon
         .stub(vscode.window, "showInformationMessage")
         .resolves(undefined as any)
@@ -1052,8 +1040,11 @@ suite("cloud/controller", () => {
 
       await deps.controller.linkProject()
 
-      sinon.assert.calledOnce(run)
-      assert.strictEqual(run.firstCall.args[0].cwd, workspace2.fsPath)
+      sinon.assert.calledWithExactly(
+        run.lastCall,
+        sinon.match({ cwd: workspace2.fsPath }),
+        ["apps", "link", "--app-id", testApp.id, "--force"],
+      )
 
       dispose(deps)
     })

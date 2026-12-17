@@ -1,5 +1,5 @@
 import * as vscode from "vscode"
-import type { ApiService } from "../api"
+import { type CloudCliCommand, cloudCli } from "../cli"
 import type { App, Team } from "../types"
 import { ui } from "./dialogs"
 
@@ -42,20 +42,22 @@ export async function pickWorkspaceFolder(
 /**
  * Shows a quick pick to select a team. Auto-selects if only one team.
  */
-export async function pickTeam(apiService: ApiService): Promise<Team | null> {
-  let teams: Team[]
+export async function pickTeam(command: CloudCliCommand): Promise<Team | null> {
+  let teams: Team[] | undefined
   try {
-    teams = await apiService.getTeams()
+    const { data } = await cloudCli.runCloudCliJson<{ teams: Team[] }>(
+      command,
+      ["teams", "list"],
+    )
+    teams = data?.teams
   } catch (error) {
-    const message =
-      error instanceof Error && error.message === "Not authenticated"
-        ? "Please sign in to FastAPI Cloud first."
-        : "Failed to fetch teams. Please check your connection."
-    ui.showErrorMessage(message)
+    ui.showErrorMessage(
+      error instanceof Error ? error.message : "Failed to list teams.",
+    )
     return null
   }
 
-  if (teams.length === 0) {
+  if (!teams?.length) {
     ui.showErrorMessage(
       "No teams found. Please create a team on FastAPI Cloud first.",
     )
@@ -74,22 +76,31 @@ export async function pickTeam(apiService: ApiService): Promise<Team | null> {
   return picked?.team ?? null
 }
 
+type AppIdentity = Pick<App, "id" | "slug">
+type ListedApp = AppIdentity & { url: string | null }
+
 /**
  * Shows a quick pick to select an existing app from a team.
  */
 export async function pickExistingApp(
-  apiService: ApiService,
+  command: CloudCliCommand,
   team: Team,
-): Promise<App | null> {
-  let apps: App[]
+): Promise<ListedApp | null> {
+  let apps: ListedApp[] | undefined
   try {
-    apps = await apiService.getApps(team.id)
-  } catch {
-    ui.showErrorMessage("Failed to fetch apps. Please check your connection.")
+    const { data } = await cloudCli.runCloudCliJson<{ apps: ListedApp[] }>(
+      command,
+      ["apps", "list", "--team-id", team.id],
+    )
+    apps = data?.apps
+  } catch (error) {
+    ui.showErrorMessage(
+      error instanceof Error ? error.message : "Failed to list apps.",
+    )
     return null
   }
 
-  if (apps.length === 0) {
+  if (!apps?.length) {
     ui.showErrorMessage(
       "No apps found for this team. Please create an app on FastAPI Cloud first.",
     )
@@ -98,7 +109,7 @@ export async function pickExistingApp(
 
   const appItems = apps.map((a) => ({
     label: a.slug,
-    description: a.url,
+    description: a.url ?? undefined,
     app: a,
   }))
   const picked = await ui.showQuickPick(appItems, {
@@ -108,14 +119,12 @@ export async function pickExistingApp(
   return picked?.app ?? null
 }
 
-/**
- * Shows input box to create a new app.
- */
+/** Shows an input box and creates the app through the CLI. */
 export async function createNewApp(
-  apiService: ApiService,
+  command: CloudCliCommand,
   team: Team,
   defaultName: string,
-): Promise<App | null> {
+): Promise<AppIdentity | null> {
   const appName = await vscode.window.showInputBox({
     prompt: "Enter app name",
     value: defaultName,
@@ -131,7 +140,17 @@ export async function createNewApp(
   if (!appName) return null
 
   try {
-    return await apiService.createApp(team.id, appName)
+    const { data } = await cloudCli.runCloudCliJson<{ app: AppIdentity }>(
+      command,
+      ["apps", "create", "--team-id", team.id, "--name", appName],
+      { timeout: 0 },
+    )
+    if (!data?.app?.id || !data.app.slug) {
+      throw new Error(
+        "Could not confirm app creation. Check the dashboard before trying again.",
+      )
+    }
+    return data.app
   } catch (error) {
     ui.showErrorMessage(
       `Failed to create app: ${error instanceof Error ? error.message : "Unknown error"}`,
