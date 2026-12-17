@@ -4,7 +4,7 @@ import {
   trackCloudDashboardOpened,
 } from "../../utils/telemetry"
 import { AUTH_PROVIDER_ID } from "../auth"
-import { CloudCliError, cloudCli } from "../cli"
+import { cloudCli } from "../cli"
 import type { App, Config, Team } from "../types"
 import { ui } from "./dialogs"
 
@@ -59,108 +59,91 @@ export class MenuHandler {
     workspaceRoot: vscode.Uri,
     config: Config,
   ): Promise<void> {
-    let app: App | undefined
-    let team: Team | undefined
-    const command = await cloudCli.resolveCloudCli(workspaceRoot)
-    if (command) {
-      try {
-        const [appResult, teamResult] = await Promise.all([
-          cloudCli.runCloudCliJson<{ app: App }>(command, [
-            "apps",
-            "get",
-            config.app_id,
-          ]),
-          cloudCli.runCloudCliJson<{ team: Team }>(command, [
-            "teams",
-            "get",
-            config.team_id,
-          ]),
-        ])
-        app = appResult.data?.app
-        team = teamResult.data?.team
-      } catch (error) {
-        if (error instanceof CloudCliError && error.code === "not_found") {
-          const action = await vscode.window.showWarningMessage(
-            error.message,
-            "Unlink",
-          )
-          if (action === "Unlink") {
-            await this.actions.unlinkProject(workspaceRoot)
+    const appDetails = this.loadApp(workspaceRoot, config.app_id).catch(
+      (error: unknown) => ({ error }),
+    )
+    const selected = await ui.showQuickPick(
+      [
+        {
+          label: "$(rocket) Deploy App",
+          description: "Deploy your FastAPI app",
+          id: "deploy",
+        },
+        {
+          label: "$(output) Stream Application Logs",
+          description: "View and stream application logs",
+          id: "viewLogs",
+        },
+        { label: "$(globe) Open App", id: "open" },
+        { label: "$(link-external) Dashboard", id: "dashboard" },
+        { label: "$(ellipsis) More", id: "more" },
+      ],
+      { placeHolder: config.app_slug ?? "FastAPI Cloud" },
+    )
+
+    switch (selected?.id) {
+      case "deploy":
+        await this.actions.deploy(workspaceRoot)
+        break
+      case "viewLogs":
+        await this.actions.viewLogs()
+        break
+      case "more":
+        await this.showMoreMenu(workspaceRoot)
+        break
+      case "open":
+      case "dashboard": {
+        try {
+          const details = await appDetails
+          if (!details) return
+          if ("error" in details) throw details.error
+
+          const { app, command } = details
+          if (selected.id === "open") {
+            if (!app.url) {
+              void ui.showInformationMessage("This app has no public URL yet.")
+              return
+            }
+            void vscode.env.openExternal(vscode.Uri.parse(app.url))
+            trackCloudAppOpened(app.slug)
             return
           }
-        } else {
+
+          const { data } = await cloudCli.runCloudCliJson<{ team: Team }>(
+            command,
+            ["teams", "get", config.team_id],
+          )
+          if (!data?.team) throw new Error("Could not load team details.")
+          const url = `${this.dashboardBaseUrl}/${data.team.slug}/apps/${app.slug}/general`
+          void vscode.env.openExternal(vscode.Uri.parse(url))
+          trackCloudDashboardOpened(app.slug)
+        } catch (error) {
           void ui.showErrorMessage(
             error instanceof Error
               ? error.message
               : "Could not load app details.",
           )
         }
+        return
       }
     }
+    await appDetails
+  }
 
-    if (app) await this.actions.setAppSlug(app.id, app.slug)
+  private async loadApp(workspaceRoot: vscode.Uri, appId: string) {
+    const command = await cloudCli.resolveCloudCli(workspaceRoot)
+    if (!command) return
 
-    const dashboardUrl =
-      app && team
-        ? `${this.dashboardBaseUrl}/${team.slug}/apps/${app.slug}/general`
-        : undefined
-    const items = [
-      {
-        label: "$(rocket) Deploy App",
-        description: "Deploy your FastAPI app",
-        id: "deploy",
-      },
-      {
-        label: "$(output) Stream Application Logs",
-        description: "View and stream application logs",
-        id: "viewLogs",
-      },
-    ]
-    if (app?.url) {
-      items.push({
-        label: "$(globe) Open App",
-        description: app.url,
-        id: "open",
-      })
-    }
-    if (dashboardUrl) {
-      items.push({
-        label: "$(link-external) Dashboard",
-        description: dashboardUrl,
-        id: "dashboard",
-      })
-    }
-    items.push({ label: "$(ellipsis) More", description: "", id: "more" })
+    const { data } = await cloudCli.runCloudCliJson<{ app: App }>(command, [
+      "apps",
+      "get",
+      appId,
+    ])
+    if (!data?.app) throw new Error("Could not load app details.")
 
-    const selected = await ui.showQuickPick(items, {
-      placeHolder: app?.slug ?? config.app_slug ?? "FastAPI Cloud",
-    })
-
-    if (selected) {
-      switch (selected.id) {
-        case "deploy":
-          await this.actions.deploy(workspaceRoot)
-          break
-        case "viewLogs":
-          await this.actions.viewLogs()
-          break
-        case "open":
-          if (app?.url) {
-            vscode.env.openExternal(vscode.Uri.parse(app.url))
-            trackCloudAppOpened(app.slug)
-          }
-          break
-        case "dashboard":
-          if (dashboardUrl && app) {
-            vscode.env.openExternal(vscode.Uri.parse(dashboardUrl))
-            trackCloudDashboardOpened(app.slug)
-          }
-          break
-        case "more":
-          await this.showMoreMenu(workspaceRoot)
-          break
-      }
-    }
+    const { app } = data
+    await this.actions.setAppSlug(app.id, app.slug)
+    return { app, command }
   }
 
   private async showMoreMenu(workspaceRoot: vscode.Uri): Promise<void> {

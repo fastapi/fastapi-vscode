@@ -30,9 +30,6 @@ function stubAppDetails() {
   cli.run
     .withArgs(sinon.match.any, ["apps", "get", config.app_id])
     .resolves({ data: { app } })
-  cli.run
-    .withArgs(sinon.match.any, ["teams", "get", config.team_id])
-    .resolves({ data: { team } })
   return cli
 }
 
@@ -107,9 +104,9 @@ suite("cloud/ui/menus", () => {
       assert.ok((actions.deploy as sinon.SinonStub).calledOnce)
     })
 
-    test("shows app menu when linked", async () => {
-      const { handler } = createMenuHandler(config)
-      stubAppDetails()
+    test("opens the full app menu before CLI details arrive", async () => {
+      const { handler, actions } = createMenuHandler(config)
+      const { run } = stubAppDetails()
 
       sinon
         .stub(vscode.authentication, "getSession")
@@ -120,64 +117,51 @@ suite("cloud/ui/menus", () => {
 
       await handler.showMenu()
 
-      assert.ok(quickPickStub.calledOnce)
-      const items = quickPickStub.firstCall.args[0] as any[]
-      assert.ok(items.some((i) => i.id === "open"))
-      assert.ok(items.some((i) => i.id === "dashboard"))
-      assert.ok(items.some((i) => i.id === "more"))
+      sinon.assert.calledOnce(quickPickStub)
+      sinon.assert.callOrder(quickPickStub, run)
+      sinon.assert.calledOnceWithExactly(run, sinon.match.any, [
+        "apps",
+        "get",
+        config.app_id,
+      ])
+      sinon.assert.calledOnceWithExactly(
+        actions.setAppSlug as sinon.SinonStub,
+        app.id,
+        app.slug,
+      )
+      const items = quickPickStub.firstCall.args[0]
+      assert.ok(Array.isArray(items))
+      assert.deepStrictEqual(
+        items.map((item) => (item as { id?: string }).id),
+        ["deploy", "viewLogs", "open", "dashboard", "more"],
+      )
     })
 
-    test("offers unlink when the CLI reports a missing app", async () => {
+    test("shows the CLI error when opening a missing app", async () => {
       const { handler, actions } = createMenuHandler(config)
       const { run } = stubAppDetails()
       run
         .withArgs(sinon.match.any, ["apps", "get", config.app_id])
         .rejects(new CloudCliError("App not found.", "not_found"))
       sinon.stub(vscode.authentication, "getSession").resolves(mockSession)
-      const warning = sinon
-        .stub(vscode.window, "showWarningMessage")
-        .resolves("Unlink" as any)
+      const error = sinon.stub(ui, "showErrorMessage")
+      sinon.stub(ui, "showQuickPick").resolves({ id: "open" } as any)
 
       await handler.showMenu()
 
-      assert.deepStrictEqual(warning.args, [["App not found.", "Unlink"]])
-      sinon.assert.calledOnceWithExactly(
-        actions.unlinkProject as sinon.SinonStub,
-        testWorkspaceUri,
-      )
+      sinon.assert.calledOnceWithExactly(error, "App not found.")
+      sinon.assert.notCalled(actions.unlinkProject as sinon.SinonStub)
     })
 
     test("keeps the logs action available when the CLI is missing", async () => {
       const { handler, actions } = createMenuHandler(config)
       stubCloudCli().resolve.resolves(undefined)
       sinon.stub(vscode.authentication, "getSession").resolves(mockSession)
-      const pick = sinon
-        .stub(ui, "showQuickPick")
-        .resolves({ id: "viewLogs" } as any)
+      sinon.stub(ui, "showQuickPick").resolves({ id: "viewLogs" } as any)
 
       await handler.showMenu()
 
-      assert.deepStrictEqual(
-        pick.firstCall.args[0].map((item) => (item as { id?: string }).id),
-        ["deploy", "viewLogs", "more"],
-      )
       sinon.assert.calledOnce(actions.viewLogs as sinon.SinonStub)
-    })
-
-    test("opens logs panel when view logs selected", async () => {
-      const { handler, actions } = createMenuHandler(config)
-      stubAppDetails()
-
-      sinon
-        .stub(vscode.authentication, "getSession")
-        .resolves(mockSession as any)
-      sinon
-        .stub(vscode.window, "showQuickPick")
-        .resolves({ id: "viewLogs" } as any)
-
-      await handler.showMenu()
-
-      assert.ok((actions.viewLogs as sinon.SinonStub).calledOnce)
     })
   })
 
@@ -201,18 +185,26 @@ suite("cloud/ui/menus", () => {
 
     test("opens dashboard when dashboard selected", async () => {
       const { handler } = createMenuHandler(config)
-      stubAppDetails()
+      const { run } = stubAppDetails()
+      const getTeam = run.withArgs(sinon.match.any, [
+        "teams",
+        "get",
+        config.team_id,
+      ])
+      getTeam.resolves({ data: { team } })
 
       sinon
         .stub(vscode.authentication, "getSession")
         .resolves(mockSession as any)
-      sinon
+      const pick = sinon
         .stub(vscode.window, "showQuickPick")
         .resolves({ id: "dashboard" } as any)
       const openStub = sinon.stub(vscode.env, "openExternal")
 
       await handler.showMenu()
 
+      sinon.assert.calledOnce(getTeam)
+      sinon.assert.callOrder(pick, getTeam, openStub)
       sinon.assert.calledOnce(openStub)
       assert.strictEqual(
         openStub.firstCall.args[0].toString(),

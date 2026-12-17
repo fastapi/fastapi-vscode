@@ -330,9 +330,6 @@ suite("cloud/controller", () => {
       run
         .withArgs(sinon.match.any, ["apps", "get", testApp.id])
         .resolves({ data: { app: testApp } })
-      run
-        .withArgs(sinon.match.any, ["teams", "get", testTeam.id])
-        .resolves({ data: { team: testTeam } })
 
       // Active in workspace1 - shows app menu
       const editor1 = {
