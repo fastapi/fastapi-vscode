@@ -2,6 +2,10 @@
 
 ## Latest Changes
 
+### Docs
+
+* 📝 Use the shared FastAPI security policy. PR [#258](https://github.com/fastapi/fastapi-vscode/pull/258) by [@tiangolo](https://github.com/tiangolo).
+
 ### Internal
 
 * ♻️ Sign in through the standard device grant routes. PR [#249](https://github.com/fastapi/fastapi-vscode/pull/249) by [@patrick91](https://github.com/patrick91).
