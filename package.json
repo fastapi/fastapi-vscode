@@ -341,29 +341,29 @@
     "prepare": "husky"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
+    "@biomejs/biome": "^2.6.12",
     "@types/bun": "latest",
     "@types/mocha": "^10.0.10",
     "@types/sinon": "^22.0.2",
     "@types/vscode": "^1.95.0",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-cli": "^0.0.16",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.2",
-    "ovsx": "^1.4.0",
+    "lint-staged": "^17.7.1",
+    "ovsx": "^1.5.0",
     "path-browserify": "^1.0.1",
     "sinon": "^22.1.0",
     "tree-sitter-python": "^0.25.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
-    "p-map": "^7.1.1",
-    "posthog-node": "^6.0.6",
+    "p-map": "^7.1.2",
+    "posthog-node": "^6.13.5",
     "tinytar": "^0.1.0",
     "toml": "^5.0.1",
-    "web-tree-sitter": "^0.27.2"
+    "web-tree-sitter": "^0.27.3"
   },
   "lint-staged": {
     "**/*.{ts,js,mjs,json}": [
